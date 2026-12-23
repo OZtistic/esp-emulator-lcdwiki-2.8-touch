@@ -1,12 +1,19 @@
 #include <QByteArray>
 #include <QColor>
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QHostAddress>
 #include <QImage>
+#include <QObject>
 #include <QSize>
 #include <QString>
 #include <QStringList>
+#include <QTcpServer>
+#include <QTcpSocket>
 
 #include <cstdio>
 
+#include "EmuControlClient.hpp"
 #include "EmuProcessCommand.hpp"
 #include "FrameStore.hpp"
 #include "RenderPoll.hpp"
@@ -131,6 +138,136 @@ void testAdaptivePolling() {
     CHECK(poll.onNoChange() == RenderPoll::IdleMs);
 }
 
+template <typename Predicate>
+bool waitUntil(Predicate condition, int timeoutMs = 3000) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!condition()) {
+        if (timer.elapsed() > timeoutMs) {
+            return false;
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    return true;
+}
+
+void pumpEvents(int ms) {
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+    }
+}
+
+void testPingPriority() {
+    QTcpServer server;
+    CHECK(server.listen(QHostAddress::LocalHost, 0));
+    if (!server.isListening()) {
+        return;
+    }
+
+    QStringList received;
+    QByteArray rx;
+    QTcpSocket* peer = nullptr;
+    auto drainServer = [&]() {
+        if (!peer) {
+            return;
+        }
+        rx.append(peer->readAll());
+        for (;;) {
+            const qsizetype pos = rx.indexOf('\n');
+            if (pos < 0) {
+                break;
+            }
+            received.append(QString::fromUtf8(rx.left(pos)).trimmed());
+            rx.remove(0, pos + 1);
+        }
+    };
+
+    EmuControlClient client;
+    int pingCount = 0;
+    int frameUpdates = 0;
+    double lastPingMs = -1.0;
+    QStringList errors;
+    QObject::connect(&client, &EmuControlClient::pingMeasured, [&](double ms) {
+        ++pingCount;
+        lastPingMs = ms;
+    });
+    QObject::connect(&client, &EmuControlClient::frameUpdate,
+                     [&](const FrameUpdate&) { ++frameUpdates; });
+    QObject::connect(&client, &EmuControlClient::errorText,
+                     [&](const QString& text) { errors.append(text); });
+
+    client.connectToHost(QStringLiteral("127.0.0.1"), server.serverPort());
+    CHECK(waitUntil([&] { return server.hasPendingConnections(); }));
+    peer = server.nextPendingConnection();
+    CHECK(peer != nullptr);
+    if (!peer) {
+        client.disconnectFromHost();
+        return;
+    }
+    QObject::connect(peer, &QTcpSocket::readyRead, [&] { drainServer(); });
+    auto sendReply = [&](const QByteArray& line) {
+        peer->write(line);
+        peer->write("\n");
+        peer->flush();
+    };
+    auto waitReceived = [&](int count) {
+        return waitUntil([&] {
+            drainServer();
+            return received.size() >= count;
+        });
+    };
+
+    // The first render request goes out, and no ping goes out before its reply.
+    CHECK(waitReceived(1));
+    pumpEvents(40);
+    drainServer();
+    CHECK(received.size() == 1);
+    CHECK(received.value(0) == QStringLiteral("part display render"));
+
+    // Queue another command behind the render, then answer the render first.
+    // The frame reply emits frameUpdate, so the test knows the reply was handled.
+    client.sendCommand(QStringLiteral("reset"));
+    CHECK(waitReceived(2));
+    CHECK(received.value(1) == QStringLiteral("reset"));
+
+    QByteArray pixel;
+    pixel.append(QByteArray::fromHex("ff0000ff"));
+    sendReply(makeRenderReply(0, 1, 1, 1, pixel));
+    CHECK(waitUntil([&] { return frameUpdates == 1; }));
+    pumpEvents(40);
+    drainServer();
+    // The first render reply sets the ping due, but the reset is still pending,
+    // so the ping must wait for an empty queue.
+    CHECK(received.size() == 2);
+    CHECK(pingCount == 0);
+
+    // The reset reply drains the queue, so the ping is sent next, before any
+    // new render poll.
+    sendReply(QByteArrayLiteral("ok"));
+    CHECK(waitReceived(3));
+    CHECK(received.value(2) == QStringLiteral("ping"));
+
+    // The next render stays deferred while the ping is in flight.
+    pumpEvents(40);
+    drainServer();
+    CHECK(received.size() == 3);
+    CHECK(pingCount == 0);
+
+    // The ping reply resumes the render poll and reports the round trip.
+    sendReply(QByteArrayLiteral("ok"));
+    CHECK(waitReceived(4));
+    CHECK(received.value(3) == QStringLiteral("part display render"));
+    CHECK(pingCount == 1);
+    CHECK(lastPingMs >= 0.0);
+    CHECK(frameUpdates == 1);
+    CHECK(errors.isEmpty());
+
+    client.disconnectFromHost();
+    pumpEvents(20);
+}
+
 void testProcessCommands() {
     const QString tag = EmuProcessCommand::tagForPid(4242);
     CHECK(tag == QStringLiteral("es3c28p-gui-4242"));
@@ -161,9 +298,11 @@ void testProcessCommands() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
     testFramebufferParsing();
     testAdaptivePolling();
+    testPingPriority();
     testProcessCommands();
     if (g_failures != 0) {
         std::fprintf(stderr, "es3c28p-gui-tests: %d of %d checks failed\n", g_failures, g_checks);

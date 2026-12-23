@@ -47,10 +47,14 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 
 - render reply parsing and changed-row framebuffer copy;
 - adaptive render polling state (25 ms idle, 5 ms bursts of 40 polls);
+- ping-priority flow over loopback with a fake control server: first ping
+  after the first render reply, ping at an empty queue, deferred next render
+  while the ping is in flight, queue drain with other commands, and the
+  render poll resumes after the ping reply;
 - WSL process commands (pid tag, start script, stop script, arguments).
 
-`build.ps1` runs the tests. To run them by hand:
-`build/Release/es3c28p-gui-tests.exe`.
+`build.ps1` runs the tests and prints the number of checks. To run them by
+hand: `build/Release/es3c28p-gui-tests.exe`.
 
 ## Run
 
@@ -125,7 +129,7 @@ window answered normally, and Stop on a connected emulator returned to
 left the window responsive, then it closed itself with no emulator process
 left. Attach worked to an external emulator (default ports 5555/5556), from
 a running local emulator to an external emulator on 5565/5566, and Stop in
-attached mode disconnected without stopping the external emulator. The 95
+attached mode disconnected without stopping the external emulator. The
 unit checks still passed.
 
 ## WSL networking

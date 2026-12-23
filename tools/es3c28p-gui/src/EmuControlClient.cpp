@@ -41,7 +41,6 @@ void EmuControlClient::ensureSocket() {
 
 void EmuControlClient::resetSessionState() {
     m_renderQueued = false;
-    m_firstRenderReplySeen = false;
     m_pingDue = false;
     m_deferredRenderDelayMs = -1;
     m_poll.reset();
@@ -101,11 +100,11 @@ void EmuControlClient::onConnected() {
     if (m_retryTimer) {
         m_retryTimer->stop();
     }
-    if (m_socket) {
-        m_socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
-    }
     emit connectedChanged(true);
     requestRender();
+    // The first ping waits for the first render reply because the render
+    // request is still pending here.
+    m_pingDue = true;
 }
 
 void EmuControlClient::onDisconnected() {
@@ -228,8 +227,6 @@ void EmuControlClient::handleLine(const QByteArray& line) {
 
     if (pending.kind == Pending::Kind::Render) {
         m_renderQueued = false;
-        const bool firstReply = !m_firstRenderReplySeen;
-        m_firstRenderReplySeen = true;
         const RenderReply reply = parseRenderReply(line);
         int nextDelayMs = kErrorPollMs;
         if (reply.kind == RenderReply::Kind::NoChange) {
@@ -240,9 +237,6 @@ void EmuControlClient::handleLine(const QByteArray& line) {
             emit frameUpdate(reply.frame);
         } else {
             emit errorText(reply.error);
-        }
-        if (firstReply) {
-            m_pingDue = true;
         }
         if (m_pingDue) {
             m_deferredRenderDelayMs = nextDelayMs;

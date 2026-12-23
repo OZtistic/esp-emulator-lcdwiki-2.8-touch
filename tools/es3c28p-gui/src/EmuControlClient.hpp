@@ -69,7 +69,6 @@ private:
     bool m_wantConnected = false;
     bool m_connected = false;
     bool m_renderQueued = false;
-    bool m_firstRenderReplySeen = false;
     bool m_pingDue = false;
     // Delay of the render poll that waits for a pending ping. -1 means none.
     int m_deferredRenderDelayMs = -1;

@@ -36,6 +36,8 @@ set_target_properties(es3c28p-gui PROPERTIES WIN32_EXECUTABLE TRUE)
 
 qt_add_executable(es3c28p-gui-tests
     tests/es3c28p-gui-tests.cpp
+    src/EmuControlClient.hpp
+    src/EmuControlClient.cpp
     src/EmuProcessCommand.hpp
     src/EmuProcessCommand.cpp
     src/FrameStore.hpp
@@ -44,7 +46,7 @@ qt_add_executable(es3c28p-gui-tests
 )
 
 target_include_directories(es3c28p-gui-tests PRIVATE src)
-target_link_libraries(es3c28p-gui-tests PRIVATE Qt6::Gui)
+target_link_libraries(es3c28p-gui-tests PRIVATE Qt6::Gui Qt6::Network)
 
 set_target_properties(es3c28p-gui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
 
