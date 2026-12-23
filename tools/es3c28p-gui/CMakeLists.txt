@@ -12,6 +12,9 @@ qt_add_executable(es3c28p-gui
     src/main.cpp
     src/MainWindow.hpp
     src/MainWindow.cpp
+    src/AudioDock.hpp
+    src/AudioDock.cpp
+    src/AudioState.hpp
     src/BatteryDock.hpp
     src/BatteryDock.cpp
     src/BatteryState.hpp

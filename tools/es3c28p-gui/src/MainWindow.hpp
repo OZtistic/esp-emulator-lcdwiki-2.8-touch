@@ -18,6 +18,7 @@ class QProcess;
 class QThread;
 class QTimer;
 
+class AudioDock;
 class BatteryDock;
 class DisplayCanvas;
 class LedDock;
@@ -53,6 +54,7 @@ private slots:
     void onControlCommandReply(const QString& command, const QString& reply);
     void onFirstPaintTimed(double ms);
     void onBatteryVoltageRequested(int mv);
+    void onAudioToneRequested(int hz);
     void onStateTimeout();
     void onFrameUpdate(const FrameUpdate& update);
     void onFrameTiming(double ms, double decodeMs, int firstRow, int rowCount);
@@ -83,6 +85,7 @@ private:
     void maybeFinishClose();
     void requestBatteryState();
     void requestLedState();
+    void requestAudioState();
     void startEmulator();
     void finishRunFolderCheck(QProcess* probe, bool cancel);
     void cancelRunFolderCheck();
@@ -103,6 +106,7 @@ private:
     QPlainTextEdit* m_log = nullptr;
     QDockWidget* m_logDock = nullptr;
     QCheckBox* m_pauseBox = nullptr;
+    AudioDock* m_audioDock = nullptr;
     BatteryDock* m_batteryDock = nullptr;
     LedDock* m_ledDock = nullptr;
     SdCardDock* m_sdDock = nullptr;

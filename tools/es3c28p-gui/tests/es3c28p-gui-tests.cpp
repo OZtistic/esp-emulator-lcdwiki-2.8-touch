@@ -16,6 +16,7 @@
 
 #include <cstdio>
 
+#include "AudioState.hpp"
 #include "BatteryState.hpp"
 #include "EmuControlClient.hpp"
 #include "EmuProcessCommand.hpp"
@@ -193,6 +194,80 @@ void testBatteryStateParsing() {
     CHECK(!parseBatteryState(QStringLiteral("ok adc_mv=1850x battery_mv=3700"), &reading));
     CHECK(!parseBatteryState(QStringLiteral("ok xadc_mv=1850 battery_mv=3700"), &reading));
     CHECK(!parseBatteryState(QStringLiteral("ok my_battery_mv=3700 adc_mv=1850"), &reading));
+}
+
+void testAudioStateParsing() {
+    AudioState state;
+    const QString good = QStringLiteral(
+        "ok playing=false level-dbfs=-99 volume-db=0 muted=false "
+        "amplifier=true play-hz=16000 record-hz=16000 tone-hz=0");
+    CHECK(parseAudioState(good, &state));
+    CHECK(!state.playing);
+    CHECK(state.levelDbfs == -99);
+    CHECK(state.volumeDb == 0.0);
+    CHECK(!state.muted);
+    CHECK(state.amplifier);
+    CHECK(state.playHz == 16000);
+    CHECK(state.recordHz == 16000);
+    CHECK(state.toneHz == 0);
+
+    CHECK(parseAudioState(
+        QStringLiteral("ok tone-hz=440 record-hz=48000 amplifier=false play-hz=0 "
+                       "level-dbfs=-12 volume-db=-6.5 muted=true playing=true"),
+        &state));
+    CHECK(state.playing);
+    CHECK(state.levelDbfs == -12);
+    CHECK(state.volumeDb == -6.5);
+    CHECK(state.muted);
+    CHECK(!state.amplifier);
+    CHECK(state.playHz == 0);
+    CHECK(state.recordHz == 48000);
+    CHECK(state.toneHz == 440);
+
+    const auto bad = [&](const QString& from, const QString& to) {
+        QString reply = good;
+        reply.replace(from, to);
+        return reply;
+    };
+    state.levelDbfs = 42;
+    CHECK(!parseAudioState(QStringLiteral("err no codec"), &state));
+    CHECK(!parseAudioState(QStringLiteral("okay") + good.mid(2), &state));
+    CHECK(!parseAudioState(bad(QStringLiteral(" tone-hz=0"), QString()), &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("playing=false"),
+                               QStringLiteral("playing=yes")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("playing=false"),
+                               QStringLiteral("playing=false playing=false")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("level-dbfs=-99"),
+                               QStringLiteral("level-dbfs=-201")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("level-dbfs=-99"),
+                               QStringLiteral("level-dbfs=1")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("level-dbfs=-99"),
+                               QStringLiteral("level-dbfs=abc")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("volume-db=0"),
+                               QStringLiteral("volume-db=nan")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("volume-db=0"),
+                               QStringLiteral("volume-db=100")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("play-hz=16000"),
+                               QStringLiteral("play-hz=-1")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("record-hz=16000"),
+                               QStringLiteral("record-hz=400000")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("tone-hz=0"),
+                               QStringLiteral("tone-hz=-1")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("tone-hz=0"),
+                               QStringLiteral("tone-hz=20001")),
+                           &state));
+    CHECK(!parseAudioState(good + QStringLiteral(" junk"), &state));
+    CHECK(state.levelDbfs == 42);
 }
 
 void testLedStateParsing() {
@@ -547,6 +622,7 @@ int main(int argc, char** argv) {
     testFramebufferParsing();
     testAdaptivePolling();
     testBatteryStateParsing();
+    testAudioStateParsing();
     testLedStateParsing();
     testSdCardStateParsing();
     testSetupRunFiles();

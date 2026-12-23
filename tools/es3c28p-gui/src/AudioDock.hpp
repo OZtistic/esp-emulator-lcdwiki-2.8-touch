@@ -1,0 +1,33 @@
+#pragma once
+
+#include <QDockWidget>
+
+#include "AudioState.hpp"
+
+class QLabel;
+class QSpinBox;
+
+// ES8311 audio codec state and microphone test tone.
+class AudioDock : public QDockWidget {
+    Q_OBJECT
+public:
+    explicit AudioDock(QWidget* parent = nullptr);
+
+    void setConnected(bool connected);
+    void setState(const AudioState& state);
+    void reset();
+
+signals:
+    void toneRequested(int hz);
+
+private:
+    QLabel* m_stateLabel = nullptr;
+    QLabel* m_levelLabel = nullptr;
+    QLabel* m_volumeLabel = nullptr;
+    QLabel* m_mutedLabel = nullptr;
+    QLabel* m_amplifierLabel = nullptr;
+    QLabel* m_playLabel = nullptr;
+    QLabel* m_recordLabel = nullptr;
+    QLabel* m_toneLabel = nullptr;
+    QSpinBox* m_toneBox = nullptr;
+};

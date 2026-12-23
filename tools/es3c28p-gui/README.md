@@ -1,12 +1,12 @@
-# ES3C28P desktop wrapper (M1 core, battery dock, SD card dock, LED dock)
+# ES3C28P desktop wrapper (M1 core, battery, SD card, LED, audio docks)
 
 A Qt 6 Windows app that shows the emulated ES3C28P LCD from the WSL
 emulator. It turns mouse input into touch, shows the firmware UART log,
 and controls the emulator process, chip reset, EN (chip reset pin), and
 run folder setup.
 
-This is milestone M0 and M1, plus the battery, SD card, and LED docks from
-M2. Other peripheral panels (audio, Wi-Fi, BT) come later in M2.
+This is milestone M0 and M1, plus the battery, SD card, LED, and audio
+docks from M2. Other peripheral panels (Wi-Fi, BT) come later in M2.
 
 ## Requirements
 
@@ -51,6 +51,8 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 - adaptive render polling state (25 ms idle, 5 ms bursts of 40 polls);
 - battery state reply parsing (`adc_mv`, `battery_mv`, field order, bad
   replies);
+- audio codec state reply parsing (`playing`, level, volume, mute, amplifier,
+  rates, microphone tone, field order, bad replies);
 - LED state reply parsing (`frames`, `pixels`, pixel colors, field order, bad
   replies);
 - SD card UART line parsing (`SD: mounted`, `SD: file`, `SD: no card`, card
@@ -127,6 +129,16 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   until the control channel connects. Start and Attach set the slider back
   to 3.70 V. Stop or a control disconnect clears the readback and samples
   and disables the slider.
+- **Audio dock**: shows the ES8311 codec state from `part codec state`,
+  which it polls every 500 ms. It shows `State: playing` or `State: silent`,
+  the level in dBFS, the volume in dB, mute and amplifier state, the play and
+  record rates, and the microphone tone. **Test tone** sets a microphone tone
+  from 0 to 8000 Hz; 0 is `Off`. A change sends `part codec input
+  set:tone-hz=<Hz>` and reads the state again. The control is disabled until
+  the control channel connects. Start clears the tone. Attach clears the
+  dock, then shows the attached emulator's current state and tone. Stop or
+  a control disconnect resets the labels and disables the control. Live
+  audio playback is not in this dock yet.
 - **LED dock**: shows the WS2812 state and color from the firmware. It polls
   `part led state` every 500 ms and shows `State: set` after a frame latches,
   `State: no frame` before that, the frame and pixel counts, and the color
@@ -233,6 +245,7 @@ Only the attach dialog edits the ports now. Window layout is saved in M2.
 
 ## Not in M1
 
-- Audio, microphone, Wi-Fi, and BT panels.
+- Wi-Fi and BT panels.
 - Live audio playback.
+- Microphone WAV file input (the audio dock can inject a test tone only).
 - Flashing the real board.

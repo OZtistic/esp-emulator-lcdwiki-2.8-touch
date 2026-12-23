@@ -33,6 +33,8 @@
 #include <QToolBar>
 #include <QVBoxLayout>
 
+#include "AudioDock.hpp"
+#include "AudioState.hpp"
 #include "BatteryDock.hpp"
 #include "BatteryState.hpp"
 #include "LedDock.hpp"
@@ -87,6 +89,7 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_pollTimer, &QTimer::timeout, this, [this] {
         requestBatteryState();
         requestLedState();
+        requestAudioState();
     });
     connect(m_process, &EmuProcess::runningChanged, this, &MainWindow::onEmuRunning);
     connect(m_process, &EmuProcess::stoppingChanged, this, &MainWindow::onEmuStopping);
@@ -207,6 +210,9 @@ void MainWindow::setupUi() {
     addDockWidget(Qt::RightDockWidgetArea, m_ledDock);
     splitDockWidget(m_sdDock, m_ledDock, Qt::Vertical);
     resizeDocks({m_batteryDock, m_sdDock, m_ledDock}, {230, 230, 230}, Qt::Horizontal);
+    m_audioDock = new AudioDock(this);
+    addDockWidget(Qt::LeftDockWidgetArea, m_audioDock);
+    connect(m_audioDock, &AudioDock::toneRequested, this, &MainWindow::onAudioToneRequested);
     connect(m_batteryDock, &BatteryDock::voltageRequested, this,
             &MainWindow::onBatteryVoltageRequested);
 
@@ -414,6 +420,7 @@ void MainWindow::clearRunState() {
     if (m_ledDock) {
         m_ledDock->reset();
     }
+    m_audioDock->reset();
     if (m_sdDock) {
         m_sdDock->reset();
     }
@@ -883,9 +890,11 @@ void MainWindow::onControlConnected(bool connected) {
         m_startTimer->stop();
         m_pingLabel->setText(tr("Ping: ..."));
         m_batteryDock->setConnected(true);
+        m_audioDock->setConnected(true);
         m_pollTimer->start();
         requestBatteryState();
         requestLedState();
+        requestAudioState();
         if (m_attachedMode && m_sdDock) {
             m_sdDock->setResetPrompt();
         }
@@ -904,6 +913,7 @@ void MainWindow::onControlConnected(bool connected) {
     if (m_ledDock) {
         m_ledDock->reset();
     }
+    m_audioDock->setConnected(false);
     m_pingLabel->setText(tr("Ping: -"));
     appendLogLine(tr("[gui] control disconnected"), true);
     if (m_state == SessionState::Connected) {
@@ -954,6 +964,13 @@ void MainWindow::onControlCommandReply(const QString& command, const QString& re
         if (parseLedState(reply, &state)) {
             m_ledDock->setState(state);
         }
+        return;
+    }
+    if (command == QStringLiteral("part codec state")) {
+        AudioState state;
+        if (parseAudioState(reply, &state)) {
+            m_audioDock->setState(state);
+        }
     }
 }
 
@@ -966,6 +983,14 @@ void MainWindow::onBatteryVoltageRequested(int mv) {
     requestBatteryState();
 }
 
+void MainWindow::onAudioToneRequested(int hz) {
+    if (!m_controlConnected) {
+        return;
+    }
+    sendControl(QStringLiteral("part codec input set:tone-hz=") + QString::number(hz));
+    requestAudioState();
+}
+
 void MainWindow::requestBatteryState() {
     if (m_controlConnected) {
         sendControl(QStringLiteral("part battery state"));
@@ -975,6 +1000,12 @@ void MainWindow::requestBatteryState() {
 void MainWindow::requestLedState() {
     if (m_controlConnected) {
         sendControl(QStringLiteral("part led state"));
+    }
+}
+
+void MainWindow::requestAudioState() {
+    if (m_controlConnected) {
+        sendControl(QStringLiteral("part codec state"));
     }
 }
 
