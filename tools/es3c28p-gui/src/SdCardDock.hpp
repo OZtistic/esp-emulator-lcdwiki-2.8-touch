@@ -15,6 +15,7 @@ public:
 
     void reset();
     void applyLine(const QString& line);
+    void setMissingImage();
 
 private:
     void refresh();

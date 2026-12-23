@@ -125,9 +125,12 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 - **SD card dock**: shows `Mounted: yes` or `Mounted: no`, the card size in
   MiB, and the root file names. It reads the firmware UART lines `SD:
   mounted <n> MiB`, `SD: file <name>`, `SD: no card (...)`, and `SD: could
-  not list ...`. Start and Attach reset it to `-`. Stop or a UART disconnect
-  resets it too. On Attach to an emulator that already booted, the dock stays
-  at `-` until a Reset prints the SD lines again.
+  not list ...`. It also shows `Mounted: no` with a plain note when the image
+  is invalid (`Card image is invalid or unreadable.`) or when `card.img` is
+  missing from the run folder (`card.img is missing from the run folder.`).
+  Start and Attach reset it to `-`. Stop or a UART disconnect resets it too.
+  On Attach to an emulator that already booted, the dock stays at `-` until a
+  Reset prints the SD lines again.
 - **UART log dock**: shows lines from UART0. Gray `[gui]` lines are app
   messages (connection state, reset, EN, first frame, first ping, touch
   latency). `[emu]` lines are emulator stderr. The dock can be dragged out

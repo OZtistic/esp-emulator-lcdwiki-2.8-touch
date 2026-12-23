@@ -12,6 +12,21 @@ struct SdCardState {
     QString note;
 };
 
+// Emulator startup error when the SD image file is missing from the run folder.
+inline bool isMissingSdImageError(const QString& line) {
+    return line.contains(QStringLiteral("card.img: No such file or directory"));
+}
+
+inline void setSdCardNoCard(SdCardState* state, const QString& note) {
+    if (!state) {
+        return;
+    }
+    state->mount = SdCardState::Mount::NoCard;
+    state->sizeMiB = 0;
+    state->files.clear();
+    state->note = note;
+}
+
 // Apply one firmware UART line from the demo's storage.cpp output.
 inline bool applySdCardLine(const QString& line, SdCardState* state) {
     if (!state) {
@@ -39,10 +54,7 @@ inline bool applySdCardLine(const QString& line, SdCardState* state) {
     }
     if (tokens.at(1) == QStringLiteral("no") && tokens.size() >= 3 &&
         tokens.at(2) == QStringLiteral("card")) {
-        state->mount = SdCardState::Mount::NoCard;
-        state->sizeMiB = 0;
-        state->files.clear();
-        state->note = line.mid(4).trimmed();
+        setSdCardNoCard(state, QStringLiteral("Card image is invalid or unreadable."));
         return true;
     }
     if (tokens.at(1) == QStringLiteral("file") && tokens.size() >= 3) {

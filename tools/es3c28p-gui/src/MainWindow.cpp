@@ -973,6 +973,9 @@ void MainWindow::onEmuOutput(const QString& line) {
         return;
     }
     appendLogLine(QStringLiteral("[emu] ") + line, true);
+    if (m_sdDock && isMissingSdImageError(line)) {
+        m_sdDock->setMissingImage();
+    }
 }
 
 void MainWindow::onTouchDown(int x, int y) {

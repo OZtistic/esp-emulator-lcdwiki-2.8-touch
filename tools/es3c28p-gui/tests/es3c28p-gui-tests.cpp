@@ -221,11 +221,17 @@ void testSdCardStateParsing() {
     CHECK(state.sizeMiB == 16);
     CHECK(state.files.isEmpty());
 
+    CHECK(isMissingSdImageError(QStringLiteral(
+        "Error: --cosim-board: board.json: device sd: ./card.img: No such file or directory (os error 2)")));
+    CHECK(!isMissingSdImageError(QStringLiteral(
+        "[INFO cosim::parts] co-simulation: device sd: SD card ./card.img")));
+    CHECK(!isMissingSdImageError(QStringLiteral("Error: --cosim-board: board.json: bad json")));
+
     CHECK(applySdCardLine(QStringLiteral("SD: no card (ESP_FAIL)"), &state));
     CHECK(state.mount == SdCardState::Mount::NoCard);
     CHECK(state.sizeMiB == 0);
     CHECK(state.files.isEmpty());
-    CHECK(state.note == QStringLiteral("no card (ESP_FAIL)"));
+    CHECK(state.note == QStringLiteral("Card image is invalid or unreadable."));
 
     CHECK(!applySdCardLine(QStringLiteral("SD: mounted nope MiB"), &state));
     CHECK(!applySdCardLine(QStringLiteral("SD: mounted 4 GiB"), &state));
@@ -238,6 +244,7 @@ void testSdCardStateParsing() {
     CHECK(applySdCardLine(QStringLiteral("SD: mounted   8   MiB"), &state));
     CHECK(state.mount == SdCardState::Mount::Mounted);
     CHECK(state.sizeMiB == 8);
+    CHECK(state.note.isEmpty());
     CHECK(applySdCardLine(QStringLiteral("SD: could not list /sdcard"), &state));
     CHECK(state.mount == SdCardState::Mount::Mounted);
     CHECK(state.note == QStringLiteral("could not list /sdcard"));

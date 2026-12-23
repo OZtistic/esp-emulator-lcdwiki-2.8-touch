@@ -45,6 +45,11 @@ void SdCardDock::applyLine(const QString& line) {
     }
 }
 
+void SdCardDock::setMissingImage() {
+    setSdCardNoCard(&m_state, tr("card.img is missing from the run folder."));
+    refresh();
+}
+
 void SdCardDock::refresh() {
     switch (m_state.mount) {
     case SdCardState::Mount::Unknown:
