@@ -32,13 +32,25 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/es3c28p-gui/build.
 ```
 
 The script configures CMake with the Visual Studio 17 2022 generator,
-builds `Release`, and runs `windeployqt` next to the exe. Output:
+builds `Release`, runs `windeployqt` next to the exe, and runs the tests.
+It stops with a non-zero exit code if a test fails. Output:
 
 ```text
 tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 ```
 
 `build/` is ignored by git.
+
+## Tests
+
+`es3c28p-gui-tests.exe` runs small checks without the emulator:
+
+- render reply parsing and changed-row framebuffer copy;
+- adaptive render polling state (25 ms idle, 5 ms bursts of 40 polls);
+- WSL process commands (pid tag, start script, stop script, arguments).
+
+`build.ps1` runs the tests. To run them by hand:
+`build/Release/es3c28p-gui-tests.exe`.
 
 ## Run
 
@@ -50,10 +62,17 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   `es3c28p-gui-<app pid>` (with `exec -a`) so Stop only kills the instance
   this app started.
 - **Stop**: disconnects the sockets and stops the process this app started.
-  In attach mode it only disconnects.
+  In attach mode it only disconnects. The WSL stop helper runs in the
+  background: the window stays responsive and the status bar shows
+  `Stopping emulator...`. Start stays disabled until the stop finishes.
 - **Attach...**: connects to an emulator that is already running on a host
   and two TCP ports. Use this when you started `esp-emu` yourself with
-  `--uart-tcp` and `--control-tcp`.
+  `--uart-tcp` and `--control-tcp`. If this app has a local emulator running,
+  Attach stops it in the background and then connects to the attached one.
+- **Window close**: if the local emulator is running or stopping, the window
+  ignores the close request, starts or waits for the background stop, and
+  closes itself when the stop finishes. The window stays responsive while
+  the status bar shows `Stopping emulator...`.
 - **Reset**: sends `reset` on the control channel.
 - **EN low / EN high**: sends `en low` (hold the chip in reset) and
   `en high` (let it boot).
@@ -75,6 +94,11 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 The app uses one control socket and one UART socket. The control thread
 polls `part display render` with one request in flight, applies only
 changed rows to a 240 x 320 RGBA image, and paints that in the canvas.
+A ping is sent only when no other control request is pending. The first
+ping waits for the first render reply. When a ping is due, the next render
+poll waits until the ping finishes. So the ping value is the
+control round trip and does not include render time. The first ping log line
+is written after the first frame.
 The poll has a 25 ms idle gap and a 5 ms burst for 200 ms after a frame
 change or touch input, to keep idle CPU low and touch response quick.
 
@@ -93,6 +117,16 @@ change or touch input, to keep idle CPU low and touch response quick.
 
 I retested Start, touch, Stop, Attach, Reset, EN low/high, and Screenshot
 on the rebuilt app after the code review. The results were the same.
+
+After the non-blocking Stop and close change, I retested Stop and Attach on
+the rebuilt app. Stop during startup showed `Stopping emulator...` while the
+window answered normally, and Stop on a connected emulator returned to
+`Stopped` with no emulator process left. Closing the window during a stop
+left the window responsive, then it closed itself with no emulator process
+left. Attach worked to an external emulator (default ports 5555/5556), from
+a running local emulator to an external emulator on 5565/5566, and Stop in
+attached mode disconnected without stopping the external emulator. The 95
+unit checks still passed.
 
 ## WSL networking
 

@@ -48,6 +48,7 @@ private slots:
     void onUartConnected(bool connected);
     void onUartLine(const QString& line);
     void onEmuRunning(bool running);
+    void onEmuStopping(bool stopping);
     void onEmuOutput(const QString& line);
     void onTouchDown(int x, int y);
     void onTouchMove(int x, int y);
@@ -64,6 +65,7 @@ private:
     void updateActions();
     void updateConnectionLabel();
     void clearRunState();
+    void maybeFinishClose();
     bool processRunning() const;
 
     Settings m_settings;
@@ -98,6 +100,7 @@ private:
     bool m_controlConnected = false;
     bool m_uartConnected = false;
     bool m_attachedMode = false;
+    bool m_closing = false;
     bool m_touchPending = false;
     bool m_pingLogged = false;
     QElapsedTimer m_touchTimer;

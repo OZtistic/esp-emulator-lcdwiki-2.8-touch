@@ -6,13 +6,8 @@
 namespace {
 constexpr int kRetryMs = 150;
 constexpr int kReconnectMs = 250;
-constexpr int kIdlePollMs = 25;
-constexpr int kFastPollMs = 5;
-constexpr int kFastPolls = 40;
 constexpr int kErrorPollMs = 50;
 constexpr int kPingPeriodMs = 1000;
-constexpr int kPingRetryMs = 5;
-constexpr int kPingMaxRetries = 5;
 }
 
 EmuControlClient::EmuControlClient(QObject* parent) : QObject(parent) {}
@@ -41,7 +36,17 @@ void EmuControlClient::ensureSocket() {
 
     m_pingTimer = new QTimer(this);
     m_pingTimer->setSingleShot(true);
-    connect(m_pingTimer, &QTimer::timeout, this, &EmuControlClient::sendPing);
+    connect(m_pingTimer, &QTimer::timeout, this, &EmuControlClient::onPingTimer);
+}
+
+void EmuControlClient::resetSessionState() {
+    m_renderQueued = false;
+    m_firstRenderReplySeen = false;
+    m_pingDue = false;
+    m_deferredRenderDelayMs = -1;
+    m_poll.reset();
+    m_pending.clear();
+    m_readBuffer.clear();
 }
 
 void EmuControlClient::closeSession() {
@@ -56,11 +61,7 @@ void EmuControlClient::closeSession() {
     }
     const bool wasConnected = m_connected;
     m_connected = false;
-    m_renderQueued = false;
-    m_fastPollsRemaining = 0;
-    m_pingRetries = 0;
-    m_pending.clear();
-    m_readBuffer.clear();
+    resetSessionState();
     if (m_socket && m_socket->state() != QAbstractSocket::UnconnectedState) {
         m_socket->abort();
     }
@@ -96,11 +97,7 @@ void EmuControlClient::tryConnectNow() {
 
 void EmuControlClient::onConnected() {
     m_connected = true;
-    m_pending.clear();
-    m_readBuffer.clear();
-    m_renderQueued = false;
-    m_pingRetries = 0;
-    m_fastPollsRemaining = 0;
+    resetSessionState();
     if (m_retryTimer) {
         m_retryTimer->stop();
     }
@@ -109,7 +106,6 @@ void EmuControlClient::onConnected() {
     }
     emit connectedChanged(true);
     requestRender();
-    sendPing();
 }
 
 void EmuControlClient::onDisconnected() {
@@ -160,7 +156,7 @@ void EmuControlClient::sendCommand(const QString& command) {
     clean.replace('\r', ' ');
     writeCommand(Pending::Kind::Other, clean, clean);
     if (clean.startsWith(QStringLiteral("part touch input"))) {
-        m_fastPollsRemaining = kFastPolls;
+        m_poll.startBurst();
         if (m_renderTimer) {
             m_renderTimer->stop();
         }
@@ -168,23 +164,32 @@ void EmuControlClient::sendCommand(const QString& command) {
     }
 }
 
-void EmuControlClient::sendPing() {
+void EmuControlClient::onPingTimer() {
     if (!m_connected) {
         return;
     }
-    if (!m_pending.isEmpty() && m_pingRetries < kPingMaxRetries) {
-        ++m_pingRetries;
-        if (m_pingTimer) {
-            m_pingTimer->start(kPingRetryMs);
-        }
+    m_pingDue = true;
+    trySendPing();
+}
+
+void EmuControlClient::trySendPing() {
+    if (!m_connected || !m_pingDue || !m_pending.isEmpty()) {
         return;
     }
-    m_pingRetries = 0;
+    m_pingDue = false;
     writeCommand(Pending::Kind::Ping, QStringLiteral("ping"), QStringLiteral("ping"));
 }
 
 void EmuControlClient::requestRender() {
-    if (!m_connected || m_renderQueued) {
+    if (!m_connected) {
+        return;
+    }
+    if (m_pingDue) {
+        m_deferredRenderDelayMs = 0;
+        trySendPing();
+        return;
+    }
+    if (m_renderQueued) {
         return;
     }
     m_renderQueued = true;
@@ -223,56 +228,28 @@ void EmuControlClient::handleLine(const QByteArray& line) {
 
     if (pending.kind == Pending::Kind::Render) {
         m_renderQueued = false;
-        if (line == "ok") {
-            if (m_fastPollsRemaining > 0) {
-                --m_fastPollsRemaining;
-                scheduleNextRender(kFastPollMs);
-            } else {
-                scheduleNextRender(kIdlePollMs);
-            }
-            return;
+        const bool firstReply = !m_firstRenderReplySeen;
+        m_firstRenderReplySeen = true;
+        const RenderReply reply = parseRenderReply(line);
+        int nextDelayMs = kErrorPollMs;
+        if (reply.kind == RenderReply::Kind::NoChange) {
+            nextDelayMs = m_poll.onNoChange();
+        } else if (reply.kind == RenderReply::Kind::Frame) {
+            nextDelayMs = m_poll.onFrameChanged();
+            emit frameTiming(elapsedMs, reply.frame.firstRow, reply.frame.rowCount);
+            emit frameUpdate(reply.frame);
+        } else {
+            emit errorText(reply.error);
         }
-        if (line.startsWith("ok ")) {
-            const QByteArray raw = QByteArray::fromHex(line.mid(3).trimmed());
-            if (raw.size() < 8) {
-                emit errorText(tr("Short display render reply (%1 bytes)").arg(raw.size()));
-                scheduleNextRender(kErrorPollMs);
-                return;
-            }
-            const auto u16 = [&raw](int offset) {
-                return int(quint16(uchar(raw[offset]))) |
-                       (int(quint16(uchar(raw[offset + 1]))) << 8);
-            };
-            FrameUpdate update;
-            update.firstRow = u16(0);
-            update.rowCount = u16(2);
-            update.width = u16(4);
-            update.height = u16(6);
-            const qsizetype rowBytes = qsizetype(update.width) * 4;
-            const qsizetype needed = 8 + rowBytes * update.rowCount;
-            const bool valid = update.width > 0 && update.height > 0 &&
-                               update.rowCount > 0 && update.firstRow >= 0 &&
-                               update.firstRow + update.rowCount <= update.height &&
-                               raw.size() >= needed;
-            if (!valid) {
-                emit errorText(tr("Bad display render header: %1x%2 first=%3 rows=%4 bytes=%5")
-                                   .arg(update.width)
-                                   .arg(update.height)
-                                   .arg(update.firstRow)
-                                   .arg(update.rowCount)
-                                   .arg(raw.size()));
-                scheduleNextRender(kErrorPollMs);
-                return;
-            }
-            update.rgba = raw.mid(8, rowBytes * update.rowCount);
-            m_fastPollsRemaining = kFastPolls;
-            emit frameTiming(elapsedMs, update.firstRow, update.rowCount);
-            emit frameUpdate(update);
-            scheduleNextRender(0);
-            return;
+        if (firstReply) {
+            m_pingDue = true;
         }
-        emit errorText(tr("Display render failed: %1").arg(QString::fromUtf8(line.left(120))));
-        scheduleNextRender(kErrorPollMs);
+        if (m_pingDue) {
+            m_deferredRenderDelayMs = nextDelayMs;
+            trySendPing();
+        } else {
+            scheduleNextRender(nextDelayMs);
+        }
         return;
     }
 
@@ -282,9 +259,13 @@ void EmuControlClient::handleLine(const QByteArray& line) {
         } else {
             emit errorText(tr("Ping failed: %1").arg(QString::fromUtf8(line.left(120))));
         }
-        m_pingRetries = 0;
         if (m_pingTimer) {
             m_pingTimer->start(kPingPeriodMs);
+        }
+        if (m_deferredRenderDelayMs >= 0) {
+            const int delayMs = m_deferredRenderDelayMs;
+            m_deferredRenderDelayMs = -1;
+            scheduleNextRender(delayMs);
         }
         return;
     }
@@ -293,4 +274,5 @@ void EmuControlClient::handleLine(const QByteArray& line) {
         emit errorText(tr("Control command failed (%1): %2")
                            .arg(pending.label, QString::fromUtf8(line.left(160))));
     }
+    trySendPing();
 }

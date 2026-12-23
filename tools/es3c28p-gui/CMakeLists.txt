@@ -20,8 +20,11 @@ qt_add_executable(es3c28p-gui
     src/EmuUartClient.cpp
     src/EmuProcess.hpp
     src/EmuProcess.cpp
+    src/EmuProcessCommand.hpp
+    src/EmuProcessCommand.cpp
     src/FrameStore.hpp
     src/FrameStore.cpp
+    src/RenderPoll.hpp
     src/Settings.hpp
     src/Settings.cpp
 )
@@ -31,6 +34,21 @@ target_link_libraries(es3c28p-gui PRIVATE Qt6::Widgets Qt6::Network)
 
 set_target_properties(es3c28p-gui PROPERTIES WIN32_EXECUTABLE TRUE)
 
+qt_add_executable(es3c28p-gui-tests
+    tests/es3c28p-gui-tests.cpp
+    src/EmuProcessCommand.hpp
+    src/EmuProcessCommand.cpp
+    src/FrameStore.hpp
+    src/FrameStore.cpp
+    src/RenderPoll.hpp
+)
+
+target_include_directories(es3c28p-gui-tests PRIVATE src)
+target_link_libraries(es3c28p-gui-tests PRIVATE Qt6::Gui)
+
+set_target_properties(es3c28p-gui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
+
 if(MSVC)
     target_compile_options(es3c28p-gui PRIVATE /W4 /permissive- /utf-8)
+    target_compile_options(es3c28p-gui-tests PRIVATE /W4 /permissive- /utf-8)
 endif()

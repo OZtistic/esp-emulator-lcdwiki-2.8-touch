@@ -75,6 +75,19 @@ The script clears `MSYSTEM`/`MSYS`, sources `C:\esp\v6.1.1\esp-idf\export.ps1`,
 runs `idf.py build` and `idf.py merge-bin -o merged_flash.bin`, then copies
 `build/merged_flash.bin` to `lcdwiki_es3c28p_demo.bin` here.
 
+## Verify everything
+
+From Git Bash, in the fork root:
+
+```sh
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/verify-es3c28p.ps1
+```
+
+This builds and tests the five parts, builds this firmware, makes a
+temporary card image, and runs the emulator checks in WSL Debian. It fails
+on build errors, missing or out-of-order `STAGE:` lines, bad LCD frames and
+bad audio. See the board README for the checked items.
+
 ## Run in the emulator
 
 Copy `lcdwiki_es3c28p_demo.bin`, `board.json`, the five part `.wasm` files

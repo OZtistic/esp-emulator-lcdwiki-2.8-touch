@@ -36,6 +36,7 @@ MainWindow::MainWindow(QWidget* parent)
     setupUi();
     setupWorkers();
     connect(m_process, &EmuProcess::runningChanged, this, &MainWindow::onEmuRunning);
+    connect(m_process, &EmuProcess::stoppingChanged, this, &MainWindow::onEmuStopping);
     connect(m_process, &EmuProcess::outputLine, this, &MainWindow::onEmuOutput);
     clearRunState();
     updateConnectionLabel();
@@ -43,9 +44,6 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
-    if (m_process && m_process->isRunning()) {
-        m_process->stop();
-    }
     if (m_control) {
         QMetaObject::invokeMethod(
             m_control, [client = m_control] { client->disconnectFromHost(); },
@@ -67,9 +65,18 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (m_process && m_process->isRunning()) {
-        m_process->stop();
+    if (m_process && m_process->isActive()) {
+        m_closing = true;
+        if (m_process->isRunning() && !m_process->isStopping()) {
+            disconnectClients();
+            m_process->stop();
+        }
+        updateConnectionLabel();
+        updateActions();
+        event->ignore();
+        return;
     }
+    m_closing = false;
     disconnectClients();
     event->accept();
 }
@@ -251,15 +258,16 @@ void MainWindow::appendLogLine(const QString& line, bool system) {
 }
 
 bool MainWindow::processRunning() const {
-    return m_process && m_process->isRunning();
+    return m_process && m_process->isActive();
 }
 
 void MainWindow::updateActions() {
-    const bool running = processRunning();
-    m_startAction->setEnabled(!running && !m_controlConnected && !m_uartConnected &&
+    const bool active = processRunning();
+    const bool stopping = m_process && m_process->isStopping();
+    m_startAction->setEnabled(!active && !m_controlConnected && !m_uartConnected &&
                               !m_attachedMode);
-    m_stopAction->setEnabled(running || m_controlConnected || m_uartConnected ||
-                             m_attachedMode);
+    m_stopAction->setEnabled((active && !stopping) || m_controlConnected ||
+                             m_uartConnected || m_attachedMode);
     m_attachAction->setEnabled(true);
     m_resetAction->setEnabled(m_controlConnected);
     m_enLowAction->setEnabled(m_controlConnected);
@@ -274,6 +282,8 @@ void MainWindow::updateConnectionLabel() {
     } else if (m_controlConnected || m_uartConnected) {
         text = m_attachedMode ? tr("Connected (attached), waiting for links...")
                               : tr("Connected, waiting for links...");
+    } else if (m_process && m_process->isStopping()) {
+        text = tr("Stopping emulator...");
     } else if (processRunning() || m_attachedMode) {
         text = m_attachedMode ? tr("Attaching...") : tr("Starting emulator...");
     } else {
@@ -314,7 +324,7 @@ void MainWindow::onStartClicked() {
 
 void MainWindow::onStopClicked() {
     disconnectClients();
-    if (processRunning()) {
+    if (m_process && m_process->isRunning()) {
         m_process->stop();
     }
     m_attachedMode = false;
@@ -465,7 +475,7 @@ void MainWindow::onFrameTiming(double ms, int firstRow, int rowCount) {
 
 void MainWindow::onPingMeasured(double ms) {
     m_pingLabel->setText(tr("Ping: %1 ms").arg(ms, 0, 'f', 2));
-    if (!m_pingLogged) {
+    if (!m_pingLogged && m_frameCount > 0) {
         m_pingLogged = true;
         appendLogLine(QStringLiteral("[gui] first ping: %1 ms").arg(ms, 0, 'f', 2), true);
     }
@@ -506,6 +516,20 @@ void MainWindow::onEmuRunning(bool running) {
     }
     updateConnectionLabel();
     updateActions();
+}
+
+void MainWindow::onEmuStopping(bool stopping) {
+    updateConnectionLabel();
+    updateActions();
+    if (!stopping) {
+        maybeFinishClose();
+    }
+}
+
+void MainWindow::maybeFinishClose() {
+    if (m_closing && m_process && !m_process->isActive()) {
+        close();
+    }
 }
 
 void MainWindow::onEmuOutput(const QString& line) {

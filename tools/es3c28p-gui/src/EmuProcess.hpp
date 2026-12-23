@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QString>
+#include <QTimer>
 
 // Starts and stops esp-emu in WSL. The Linux process is named
 // es3c28p-gui-<app pid> so Stop only kills the instance this app started.
@@ -15,22 +16,38 @@ public:
 
     void start(const QString& distro, const QString& runFolder, quint16 uartPort,
                quint16 controlPort);
+    // Starts the WSL stop helper and returns at once. stoppingChanged(false)
+    // follows when the helper and the emulator process have both finished.
     void stop();
     bool isRunning() const;
+    bool isStopping() const;
+    bool isActive() const;
 
 signals:
     void runningChanged(bool running);
+    void stoppingChanged(bool stopping);
     void outputLine(const QString& line);
 
 private slots:
     void onReadyRead();
     void onFinished(int exitCode, QProcess::ExitStatus status);
     void onErrorOccurred(QProcess::ProcessError error);
+    void onGraceTimeout();
+    void onStopWatchdog();
 
 private:
+    void startStopHelper();
+    void onStopHelperDone(int exitCode, QProcess::ExitStatus status, bool failedToStart);
+    void finishStop();
+
     QProcess m_process;
+    QProcess* m_stopProcess = nullptr;
+    QTimer m_graceTimer;
+    QTimer m_stopWatchdog;
     QByteArray m_outputBuffer;
     QString m_distro = QStringLiteral("Debian");
     QString m_tag;
     bool m_running = false;
+    bool m_stopping = false;
+    bool m_stopHelperDone = false;
 };

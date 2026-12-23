@@ -8,6 +8,7 @@
 #include <QString>
 
 #include "FrameStore.hpp"
+#include "RenderPoll.hpp"
 
 class QTcpSocket;
 class QTimer;
@@ -23,7 +24,6 @@ public slots:
     void connectToHost(const QString& host, quint16 port);
     void disconnectFromHost();
     void sendCommand(const QString& command);
-    void sendPing();
 
 signals:
     void connectedChanged(bool connected);
@@ -40,6 +40,7 @@ private slots:
     void onReadyRead();
     void tryConnectNow();
     void requestRender();
+    void onPingTimer();
 
 private:
     struct Pending {
@@ -50,10 +51,12 @@ private:
     };
 
     void ensureSocket();
+    void resetSessionState();
     void closeSession();
     void writeCommand(Pending::Kind kind, const QString& label, const QString& line);
     void handleLine(const QByteArray& line);
     void scheduleNextRender(int delayMs);
+    void trySendPing();
 
     QTcpSocket* m_socket = nullptr;
     QTimer* m_retryTimer = nullptr;
@@ -66,6 +69,9 @@ private:
     bool m_wantConnected = false;
     bool m_connected = false;
     bool m_renderQueued = false;
-    int m_pingRetries = 0;
-    int m_fastPollsRemaining = 0;
+    bool m_firstRenderReplySeen = false;
+    bool m_pingDue = false;
+    // Delay of the render poll that waits for a pending ping. -1 means none.
+    int m_deferredRenderDelayMs = -1;
+    RenderPoll m_poll;
 };

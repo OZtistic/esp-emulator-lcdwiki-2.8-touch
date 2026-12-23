@@ -74,9 +74,12 @@ temporary folder:
 mkdir card-root
 Set-Content -Path card-root\hello.txt -Value "hello from the ES3C28P card" -Encoding ascii
 python C:\esp\v6.1.1\esp-idf\components\fatfs\fatfsgen.py `
-    --long_name_support --partition_size 4194304 `
+    --long_name_support --sector_size 512 --partition_size 4194304 `
     --output_file card.img card-root
 ```
+
+`--sector_size 512` is needed: `fatfsgen.py` uses 4096-byte sectors by
+default, and the SD card in the emulator uses 512-byte sectors.
 
 Copy `card.img` next to `board.json`. Then run:
 
@@ -94,7 +97,7 @@ One command a line to the control channel, one answer a line:
 | `part list` | `ok display touch codec led battery` |
 | `part display render` | `ok HEX`: changed rows as RGBA, after the 8-byte header; `ok` alone when nothing changed |
 | `part display state` | `ok asleep=false backlight=true format=rgba-rows height=320 invert=true madctl=8 on=true width=240` |
-| `part touch state` | `ok in_reset=false touched=false` |
+| `part touch state` | `ok in_reset=false touched=false`; while touched: `ok in_reset=false touched=true x=120 y=160` |
 | `part touch input tap:120,160` | `ok`: a finger down and up at x=120, y=160 |
 | `part touch input down:120,160`, `move:120,160`, `up` | `ok`: a finger held, moved, lifted |
 | `part battery state` | `ok adc_mv=1850 battery_mv=3700` at the default 3.7 V |
@@ -111,3 +114,30 @@ width (240), height (320). Each pixel is red, green, blue, alpha.
   `ft6336g.wasm` and `battery.wasm`.
 - Firmware: `firmware/lcdwiki_es3c28p_demo` (ESP-IDF v6.1.1, ESP32-S3,
   C++26).
+
+## Verify everything
+
+From Git Bash in the fork root, one command builds and checks the full stack:
+
+```sh
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/verify-es3c28p.ps1
+```
+
+The script:
+
+- runs `cargo test` and builds the five `.wasm` parts (`ili9341`, `ft6336g`,
+  `es8311`, `ws2812`, `battery`);
+- runs `scripts/build-firmware.ps1` to build `lcdwiki_es3c28p_demo.bin`;
+- makes a temporary 4 MiB `card.img` with `hello.txt`;
+- runs `esp-emu` in WSL Debian with `scripts/check-es3c28p-emu.py`.
+
+It exits non-zero if a part or firmware build fails, a `STAGE:` line is
+missing or out of order, an LCD frame is wrong, or `tone.wav` is missing or
+wrong. It checks all five part states, the colour-bar and touch marker
+frames, touch down and release, the battery voltage change, the LED colour,
+the SD mount and file, codec playback, and the 11 melody note pitches. The
+temporary folder is removed at the end.
+
+It needs Windows PowerShell, cargo with `wasm32-unknown-unknown`, ESP-IDF at
+`C:\esp\v6.1.1\esp-idf`, and WSL Debian with `python3` and `esp-emu` in
+`~/.local/bin` or on PATH.

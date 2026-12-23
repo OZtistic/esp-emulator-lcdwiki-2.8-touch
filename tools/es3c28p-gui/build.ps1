@@ -29,4 +29,10 @@ if (Test-Path $deploy) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+$testExe = Join-Path $build 'Release\es3c28p-gui-tests.exe'
+if (-not (Test-Path $testExe)) { throw "test output missing: $testExe" }
+$env:PATH = (Join-Path $qt 'bin') + ';' + $env:PATH
+& $testExe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Get-Item $exe | Select-Object Name, Length

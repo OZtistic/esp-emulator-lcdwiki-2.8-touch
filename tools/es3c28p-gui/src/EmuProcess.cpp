@@ -1,8 +1,11 @@
 #include "EmuProcess.hpp"
 
+#include "EmuProcessCommand.hpp"
+
 #include <QCoreApplication>
 #include <QProcess>
 #include <QStringList>
+#include <QTimer>
 
 EmuProcess::EmuProcess(QObject* parent) : QObject(parent) {
     m_process.setProcessChannelMode(QProcess::MergedChannels);
@@ -10,42 +13,72 @@ EmuProcess::EmuProcess(QObject* parent) : QObject(parent) {
     connect(&m_process, &QProcess::finished, this, &EmuProcess::onFinished);
     connect(&m_process, &QProcess::errorOccurred, this, &EmuProcess::onErrorOccurred);
     connect(&m_process, &QProcess::started, this, [this] {
+        if (m_stopping) {
+            return;
+        }
         m_running = true;
         emit runningChanged(true);
     });
+
+    m_graceTimer.setSingleShot(true);
+    connect(&m_graceTimer, &QTimer::timeout, this, &EmuProcess::onGraceTimeout);
+    m_stopWatchdog.setSingleShot(true);
+    connect(&m_stopWatchdog, &QTimer::timeout, this, &EmuProcess::onStopWatchdog);
 }
 
 EmuProcess::~EmuProcess() {
-    stop();
+    m_graceTimer.stop();
+    m_stopWatchdog.stop();
+    if (m_stopProcess) {
+        m_stopProcess->disconnect(this);
+        if (m_stopProcess->state() != QProcess::NotRunning) {
+            m_stopProcess->kill();
+            m_stopProcess->waitForFinished(500);
+        }
+        delete m_stopProcess;
+        m_stopProcess = nullptr;
+    }
+    if (m_process.state() != QProcess::NotRunning) {
+        // Fallback only for exit paths that skip MainWindow::closeEvent().
+        QProcess::execute(QStringLiteral("wsl.exe"),
+                          EmuProcessCommand::wslArguments(m_distro,
+                                                          EmuProcessCommand::stopScript(m_tag)));
+        if (m_process.state() != QProcess::NotRunning) {
+            m_process.kill();
+            m_process.waitForFinished(1000);
+        }
+    }
 }
 
 bool EmuProcess::isRunning() const {
     return m_process.state() != QProcess::NotRunning;
 }
 
+bool EmuProcess::isStopping() const {
+    return m_stopping;
+}
+
+bool EmuProcess::isActive() const {
+    return m_process.state() != QProcess::NotRunning || m_stopping;
+}
+
 void EmuProcess::start(const QString& distro, const QString& runFolder, quint16 uartPort,
                        quint16 controlPort) {
-    if (m_process.state() != QProcess::NotRunning) {
+    if (m_process.state() != QProcess::NotRunning || m_stopping) {
         return;
     }
     m_distro = distro;
-    m_tag = QStringLiteral("es3c28p-gui-%1").arg(QCoreApplication::applicationPid());
+    m_tag = EmuProcessCommand::tagForPid(QCoreApplication::applicationPid());
     m_outputBuffer.clear();
-    const QString script = QStringLiteral(
-                               "cd '%1' && exec -a %2 esp-emu --chip esp32s3 "
-                               "--firmware lcdwiki_es3c28p_demo.bin --psram-size 8M "
-                               "--cosim-board board.json --uart-tcp 127.0.0.1:%3 "
-                               "--control-tcp 127.0.0.1:%4")
-                               .arg(runFolder)
-                               .arg(m_tag)
-                               .arg(uartPort)
-                               .arg(controlPort);
-    m_process.start(QStringLiteral("wsl.exe"),
-                    QStringList{QStringLiteral("-d"), m_distro, QStringLiteral("--"),
-                                QStringLiteral("bash"), QStringLiteral("-lc"), script});
+    m_stopHelperDone = false;
+    const QString script = EmuProcessCommand::startScript(m_tag, runFolder, uartPort, controlPort);
+    m_process.start(QStringLiteral("wsl.exe"), EmuProcessCommand::wslArguments(m_distro, script));
 }
 
 void EmuProcess::stop() {
+    if (m_stopping) {
+        return;
+    }
     if (m_process.state() == QProcess::NotRunning) {
         if (m_running) {
             m_running = false;
@@ -54,26 +87,119 @@ void EmuProcess::stop() {
         return;
     }
 
-    // Retry for a short time: Stop can be clicked while WSL is still starting
-    // the emulator, before its process name is visible to pkill.
-    const QString script = QStringLiteral(
-        "for i in {1..40}; do pkill -TERM -f '^%1' >/dev/null 2>&1 && exit 0; "
-        "sleep 0.05; done; exit 0")
-                               .arg(m_tag);
-    QProcess::execute(QStringLiteral("wsl.exe"),
-                      QStringList{QStringLiteral("-d"), m_distro, QStringLiteral("--"),
-                                  QStringLiteral("bash"), QStringLiteral("-lc"), script});
-    if (m_process.state() != QProcess::NotRunning) {
-        m_process.waitForFinished(1500);
+    m_stopping = true;
+    m_stopHelperDone = false;
+    emit stoppingChanged(true);
+    startStopHelper();
+    m_stopWatchdog.start(8000);
+}
+
+void EmuProcess::startStopHelper() {
+    QProcess* helper = new QProcess(this);
+    m_stopProcess = helper;
+    helper->setProcessChannelMode(QProcess::MergedChannels);
+    connect(helper, &QProcess::finished, this,
+            [this, helper](int exitCode, QProcess::ExitStatus status) {
+                if (helper != m_stopProcess) {
+                    return;
+                }
+                m_stopProcess = nullptr;
+                helper->deleteLater();
+                onStopHelperDone(exitCode, status, false);
+            });
+    connect(helper, &QProcess::errorOccurred, this,
+            [this, helper](QProcess::ProcessError error) {
+                if (helper != m_stopProcess || error != QProcess::FailedToStart) {
+                    return;
+                }
+                const QString message = helper->errorString();
+                m_stopProcess = nullptr;
+                helper->deleteLater();
+                emit outputLine(QStringLiteral("stop helper failed to start: %1").arg(message));
+                onStopHelperDone(-1, QProcess::CrashExit, true);
+            });
+    connect(helper, &QProcess::readyReadStandardOutput, this, [this, helper] {
+        if (helper != m_stopProcess) {
+            return;
+        }
+        const QString text = QString::fromUtf8(helper->readAllStandardOutput()).trimmed();
+        if (!text.isEmpty()) {
+            emit outputLine(QStringLiteral("[stop] ") + text);
+        }
+    });
+    helper->start(QStringLiteral("wsl.exe"),
+                  EmuProcessCommand::wslArguments(m_distro, EmuProcessCommand::stopScript(m_tag)));
+}
+
+void EmuProcess::onStopHelperDone(int exitCode, QProcess::ExitStatus status,
+                                  bool failedToStart) {
+    if (!m_stopping || m_stopHelperDone) {
+        return;
     }
+    m_stopHelperDone = true;
+    m_stopWatchdog.stop();
+    if (!failedToStart && (status != QProcess::NormalExit || exitCode != 0)) {
+        emit outputLine(QStringLiteral("stop helper exited (code %1, %2)")
+                            .arg(exitCode)
+                            .arg(status == QProcess::NormalExit ? QStringLiteral("normal")
+                                                                : QStringLiteral("crashed")));
+    }
+    if (m_process.state() == QProcess::NotRunning) {
+        finishStop();
+    } else {
+        // pkill has run; give the WSL start process a moment to finish.
+        m_graceTimer.start(300);
+    }
+}
+
+void EmuProcess::onGraceTimeout() {
+    if (!m_stopping || m_process.state() == QProcess::NotRunning) {
+        return;
+    }
+    emit outputLine(QStringLiteral("emulator did not exit after stop; killing it"));
+    m_process.kill();
+}
+
+void EmuProcess::onStopWatchdog() {
+    if (!m_stopping) {
+        return;
+    }
+    emit outputLine(QStringLiteral("stop helper timed out; stopping emulator"));
+    if (m_stopProcess) {
+        QProcess* helper = m_stopProcess;
+        m_stopProcess = nullptr;
+        helper->disconnect(this);
+        if (helper->state() != QProcess::NotRunning) {
+            helper->kill();
+        }
+        helper->deleteLater();
+    }
+    m_stopHelperDone = true;
     if (m_process.state() != QProcess::NotRunning) {
         m_process.kill();
-        m_process.waitForFinished(1000);
+    } else {
+        finishStop();
     }
-    if (m_running) {
-        m_running = false;
-        emit runningChanged(false);
+}
+
+void EmuProcess::finishStop() {
+    if (!m_stopping) {
+        return;
     }
+    m_graceTimer.stop();
+    m_stopWatchdog.stop();
+    if (m_stopProcess) {
+        QProcess* helper = m_stopProcess;
+        m_stopProcess = nullptr;
+        helper->disconnect(this);
+        if (helper->state() != QProcess::NotRunning) {
+            helper->kill();
+        }
+        helper->deleteLater();
+    }
+    m_stopHelperDone = false;
+    m_stopping = false;
+    emit stoppingChanged(false);
 }
 
 void EmuProcess::onReadyRead() {
@@ -115,6 +241,9 @@ void EmuProcess::onFinished(int exitCode, QProcess::ExitStatus status) {
     if (wasRunning) {
         emit runningChanged(false);
     }
+    if (m_stopping && m_stopHelperDone) {
+        finishStop();
+    }
 }
 
 void EmuProcess::onErrorOccurred(QProcess::ProcessError error) {
@@ -122,5 +251,9 @@ void EmuProcess::onErrorOccurred(QProcess::ProcessError error) {
         emit outputLine(QStringLiteral("emulator failed to start: %1").arg(m_process.errorString()));
         m_running = false;
         emit runningChanged(false);
+        if (m_stopping) {
+            m_stopHelperDone = true;
+            finishStop();
+        }
     }
 }

@@ -1,0 +1,702 @@
+#!/usr/bin/env python3
+"""Headless end-to-end checks for the ES3C28P demo in esp-emu.
+
+Run this inside WSL from a staged folder that has:
+  lcdwiki_es3c28p_demo.bin, board.json, card.img and the five *.wasm parts.
+
+It starts esp-emu, drives the control channel, and checks UART stages,
+LCD frames, touch, battery, LED, codec, SD card and the recorded melody.
+Exit status 0 means every check passed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import array
+import math
+from pathlib import Path
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import time
+import wave
+
+W, H = 240, 320
+
+EXPECTED_STAGES = [
+    "boot",
+    "display ready",
+    "touch ready",
+    "audio ready",
+    "led ready",
+    "led set",
+    "tone done",
+    "sd ready",
+    "battery ready",
+    "ready",
+]
+
+MELODY = [
+    (523, 300), (659, 300), (784, 300), (1047, 450),
+    (784, 300), (659, 300), (784, 300), (659, 300),
+    (698, 300), (784, 300), (523, 600),
+]
+MELODY_MS = sum(ms for _, ms in MELODY)
+MELODY_RATE = 16000
+
+
+def rgb565(r: int, g: int, b: int) -> int:
+    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+
+
+def rgba565(colour: int) -> bytes:
+    r = (colour >> 11) & 0x1F
+    g = (colour >> 5) & 0x3F
+    b = colour & 0x1F
+    return bytes(((r << 3) | (r >> 2), (g << 2) | (g >> 4),
+                  (b << 3) | (b >> 2), 255))
+
+
+WHITE = rgba565(0xFFFF)
+BLACK = rgba565(0x0000)
+BAR_COLOURS = [rgba565(rgb565(r, g, b)) for r, g, b in (
+    (255, 0, 0), (255, 128, 0), (255, 255, 0), (0, 255, 0),
+    (0, 255, 255), (0, 0, 255), (255, 0, 255), (255, 255, 255),
+)]
+
+
+def make_base_rows() -> list[bytes]:
+    rows = []
+    for y in range(H):
+        row = bytearray()
+        edge_y = y < 3 or y >= H - 3
+        for x in range(W):
+            if edge_y or x < 3 or x >= W - 3:
+                row += WHITE
+            else:
+                row += BAR_COLOURS[x // 30]
+        rows.append(bytes(row))
+    return rows
+
+
+BASE_ROWS = make_base_rows()
+BASE_FRAME = b"".join(BASE_ROWS)
+
+
+def make_marker_rows(x: int, y: int) -> bytes:
+    """The rows around a touch marker, as the firmware draws it."""
+    first_y = y - 7
+    rows = [bytearray(BASE_ROWS[yy]) for yy in range(first_y, y + 8)]
+
+    def fill(x0: int, y0: int, x1: int, y1: int, colour: bytes) -> None:
+        for yy in range(max(y0, first_y), min(y1, y + 7) + 1):
+            row = rows[yy - first_y]
+            for xx in range(x0, x1 + 1):
+                offset = xx * 4
+                row[offset:offset + 4] = colour
+
+    fill(x - 7, y - 7, x + 7, y + 7, BLACK)
+    fill(x - 5, y - 5, x + 5, y + 5, WHITE)
+    fill(x - 3, y - 3, x + 3, y + 3, BLACK)
+    fill(x - 1, y - 1, x + 1, y + 1, WHITE)
+    return b"".join(bytes(row) for row in rows)
+
+
+TOUCH_X, TOUCH_Y = 120, 160
+EXPECTED_MARKER_ROWS = make_marker_rows(TOUCH_X, TOUCH_Y)
+EXPECTED_RESTORED_ROWS = b"".join(BASE_ROWS[TOUCH_Y - 7:TOUCH_Y + 8])
+
+
+class CheckFailure(Exception):
+    pass
+
+
+class Checks:
+    def __init__(self) -> None:
+        self.passed = 0
+        self.failures: list[str] = []
+
+    def check(self, condition: bool, name: str, detail: str = "") -> bool:
+        if condition:
+            self.passed += 1
+            print(f"PASS  {name}")
+        else:
+            self.failures.append(name)
+            print(f"FAIL  {name}" + (f": {detail}" if detail else ""))
+        return bool(condition)
+
+
+class Control:
+    def __init__(self, port: int) -> None:
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+        self.sock.settimeout(2.0)
+        self.file = self.sock.makefile("rwb", buffering=0)
+
+    def cmd(self, line: str) -> str:
+        try:
+            self.file.write((line + "\n").encode())
+            raw = self.file.readline()
+        except OSError as exc:
+            raise CheckFailure(f"control command '{line}' failed: {exc}") from exc
+        if not raw:
+            raise CheckFailure(f"control channel closed after '{line}'")
+        return raw.decode("utf-8", "replace").strip()
+
+    def close(self) -> None:
+        try:
+            self.file.close()
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+class Render:
+    __slots__ = ("first", "count", "width", "height", "pixels")
+
+    def __init__(self, first: int, count: int, width: int, height: int,
+                 pixels: bytes) -> None:
+        self.first = first
+        self.count = count
+        self.width = width
+        self.height = height
+        self.pixels = pixels
+
+
+def parse_render(reply: str) -> Render | None:
+    if reply == "ok":
+        return None
+    if not reply.startswith("ok "):
+        raise CheckFailure(f"display render failed: {reply[:120]!r}")
+    hexdata = reply[3:].strip()
+    if not hexdata:
+        raise CheckFailure("display render returned no data")
+    try:
+        raw = bytes.fromhex(hexdata)
+    except ValueError as exc:
+        raise CheckFailure(f"display render data is not hex: {exc}") from exc
+    if len(raw) < 8:
+        raise CheckFailure(f"display render is too short: {len(raw)} bytes")
+    first, count, width, height = struct.unpack_from("<4H", raw, 0)
+    if width != W or height != H:
+        raise CheckFailure(f"display render is {width}x{height}, want {W}x{H}")
+    wanted = 8 + count * width * 4
+    if len(raw) != wanted:
+        raise CheckFailure(
+            f"display render has {len(raw)} bytes, want {wanted} for {count} rows")
+    return Render(first, count, width, height, raw[8:])
+
+
+def parse_fields(reply: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    if not reply.startswith("ok"):
+        return fields
+    for token in reply.split()[1:]:
+        if "=" in token:
+            key, value = token.split("=", 1)
+            fields[key] = value
+    return fields
+
+
+def read_log(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").replace(
+            "\r\n", "\n").replace("\r", "\n")
+    except FileNotFoundError:
+        return ""
+
+
+def wait_log(proc: subprocess.Popen, log_path: Path, pattern: str,
+             timeout: float, what: str) -> None:
+    deadline = time.monotonic() + timeout
+    regex = re.compile(pattern, re.MULTILINE)
+    while time.monotonic() < deadline:
+        if regex.search(read_log(log_path)):
+            return
+        rc = proc.poll()
+        if rc is not None:
+            if regex.search(read_log(log_path)):
+                return
+            raise CheckFailure(f"emulator exited (code {rc}) before {what}")
+        time.sleep(0.02)
+    raise CheckFailure(f"timed out after {timeout:g}s waiting for {what}")
+
+
+def wait_log_check(checks: Checks, proc: subprocess.Popen, log_path: Path,
+                   pattern: str, timeout: float, label: str, what: str) -> bool:
+    try:
+        wait_log(proc, log_path, pattern, timeout, what)
+        checks.check(True, label)
+        return True
+    except CheckFailure as exc:
+        checks.check(False, label, str(exc))
+        return False
+
+
+def wait_touch_state(ctrl: Control, touched: bool, timeout: float = 1.5) -> str:
+    deadline = time.monotonic() + timeout
+    reply = ""
+    while time.monotonic() < deadline:
+        reply = ctrl.cmd("part touch state")
+        fields = parse_fields(reply)
+        if (fields.get("in_reset") == "false" and
+                fields.get("touched") == ("true" if touched else "false")):
+            if (not touched or
+                    (fields.get("x") == str(TOUCH_X) and
+                     fields.get("y") == str(TOUCH_Y))):
+                return reply
+        time.sleep(0.02)
+    return reply
+
+
+def wait_battery_state(ctrl: Control, expected: str,
+                       timeout: float = 1.0) -> str:
+    deadline = time.monotonic() + timeout
+    reply = ""
+    while time.monotonic() < deadline:
+        reply = ctrl.cmd("part battery state")
+        if reply == expected:
+            return reply
+        time.sleep(0.02)
+    return reply
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def check_audio(checks: Checks, wav_path: Path) -> None:
+    if not wav_path.is_file():
+        checks.check(False, "tone.wav was written", f"{wav_path} not found")
+        return
+    checks.check(True, "tone.wav was written")
+    try:
+        with wave.open(str(wav_path), "rb") as wav:
+            channels = wav.getnchannels()
+            width = wav.getsampwidth()
+            rate = wav.getframerate()
+            comp = wav.getcomptype()
+            frames = wav.getnframes()
+            data = wav.readframes(frames)
+    except Exception as exc:  # noqa: BLE001 - report any WAV damage as a failure
+        checks.check(False, "tone.wav is a valid WAV file", str(exc))
+        return
+
+    checks.check(
+        comp == "NONE" and width == 2 and channels == 1 and rate == MELODY_RATE,
+        "tone.wav is mono 16-bit PCM at 16000 Hz",
+        f"got {channels} ch, {width * 8} bit, {rate} Hz, {comp}",
+    )
+    if width != 2 or channels != 1 or len(data) != frames * 2:
+        checks.check(False, "tone.wav sample data has the expected size",
+                     f"{len(data)} bytes for {frames} frames")
+        return
+
+    samples = array.array("h")
+    samples.frombytes(data)
+    if sys.byteorder != "little":
+        samples.byteswap()
+
+    checks.check(frames >= 4 * rate, "tone.wav covers the whole melody",
+                 f"only {frames / rate:.2f}s recorded")
+    if not samples:
+        checks.check(False, "tone.wav contains audio", "file has no samples")
+        return
+
+    peak = max(max(samples), -min(samples))
+    checks.check(5000 <= peak <= 7000,
+                 "tone.wav peak matches the firmware amplitude 6000",
+                 f"peak {peak}")
+
+    threshold = 50
+    first = next((i for i, v in enumerate(samples)
+                  if v > threshold or v < -threshold), None)
+    last = next((i for i in range(len(samples) - 1, -1, -1)
+                 if samples[i] > threshold or samples[i] < -threshold), None)
+    if first is None or last is None:
+        checks.check(False, "tone.wav contains audio", "all samples are silent")
+        return
+
+    active_end = last + 1
+    duration = (active_end - first) / rate
+    expected_duration = MELODY_MS / 1000.0
+    checks.check(abs(duration - expected_duration) <= 0.15,
+                 "tone.wav melody lasts about 3.75s",
+                 f"active audio lasts {duration:.3f}s")
+
+    # Ignore the fade edges, then check that the rest of the recording is quiet.
+    quiet_before = samples[:max(0, first - int(0.02 * rate))]
+    quiet_after = samples[min(len(samples), active_end + int(0.02 * rate)):]
+    before_peak = max((abs(v) for v in quiet_before), default=0)
+    after_peak = max((abs(v) for v in quiet_after), default=0)
+    checks.check(before_peak < 10 and after_peak < 10,
+                 "tone.wav is silent outside the melody",
+                 f"peaks before={before_peak}, after={after_peak}")
+
+    offset_ms = 0
+    details: list[str] = []
+    frequencies: list[float] = []
+    notes_ok = True
+    for index, (want_hz, note_ms) in enumerate(MELODY, 1):
+        t0 = first + int((offset_ms + 20) * rate / 1000)
+        t1 = first + int((offset_ms + note_ms - 20) * rate / 1000)
+        offset_ms += note_ms
+        segment = samples[t0:t1]
+        if len(segment) < rate // 10:
+            notes_ok = False
+            details.append(f"note {index} too short")
+            continue
+        note_peak = max(max(segment), -min(segment))
+        rms = math.sqrt(sum(v * v for v in segment) / len(segment))
+        crossings: list[float] = []
+        prev = segment[0]
+        for i in range(1, len(segment)):
+            cur = segment[i]
+            if prev <= 0 < cur:
+                crossings.append((i - 1) + (-prev) / (cur - prev))
+            prev = cur
+        if len(crossings) < 10:
+            freq = 0.0
+        else:
+            freq = (len(crossings) - 1) * rate / (crossings[-1] - crossings[0])
+        frequencies.append(freq)
+        tolerance = max(12.0, want_hz * 0.03)
+        if (note_peak < 3000 or rms < 1500 or
+                abs(freq - want_hz) > tolerance):
+            notes_ok = False
+            details.append(
+                f"note {index} want {want_hz} Hz: got {freq:.1f} Hz, "
+                f"peak {note_peak}, rms {rms:.0f}")
+    checks.check(notes_ok, "tone.wav plays all 11 melody notes at the right pitches",
+                 "; ".join(details))
+    if notes_ok:
+        print("      measured notes (Hz): " +
+              ", ".join(f"{freq:.0f}" for freq in frequencies))
+    print(f"      audio: peak {peak}, active {duration:.3f}s, "
+          f"{frames / rate:.2f}s total")
+
+
+def run_checks(args: argparse.Namespace, checks: Checks) -> int:
+    log_path = Path(args.log)
+    started = time.monotonic()
+    proc: subprocess.Popen | None = None
+    log_handle = None
+    ctrl: Control | None = None
+
+    try:
+        emu = shutil.which("esp-emu")
+        if emu is None:
+            local = Path.home() / ".local" / "bin" / "esp-emu"
+            if local.is_file():
+                emu = str(local)
+        if emu is None:
+            raise CheckFailure("esp-emu not found (PATH or ~/.local/bin/esp-emu)")
+
+        for name in (args.firmware, args.board, "card.img"):
+            if not Path(name).is_file():
+                raise CheckFailure(f"missing run file: {name}")
+        wav_path = Path(args.wav)
+        wav_path.unlink(missing_ok=True)
+        log_path.unlink(missing_ok=True)
+
+        log_handle = open(log_path, "wb")
+        port = free_port()
+        command = [
+            emu, "--chip", "esp32s3",
+            "--firmware", args.firmware,
+            "--psram-size", "8M",
+            "--cosim-board", args.board,
+            "--control-tcp", f"127.0.0.1:{port}",
+            "--part-wav", f"codec={args.wav}",
+            "--timeout", f"{args.run_timeout:g}s",
+        ]
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                stdout=log_handle, stderr=subprocess.STDOUT)
+
+        deadline = time.monotonic() + args.boot_timeout
+        while time.monotonic() < deadline:
+            rc = proc.poll()
+            if rc is not None:
+                raise CheckFailure(
+                    f"emulator exited during startup (code {rc})\n"
+                    + "\n".join(read_log(log_path).splitlines()[-25:]))
+            try:
+                ctrl = Control(port)
+                break
+            except OSError:
+                time.sleep(0.05)
+        if ctrl is None:
+            raise CheckFailure("could not connect to the emulator control port")
+
+        wait_log(proc, log_path, r"^STAGE: audio ready$", args.boot_timeout,
+                 "STAGE: audio ready")
+        playing_reply = ""
+        playing_fields: dict[str, str] = {}
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            playing_reply = ctrl.cmd("part codec state")
+            playing_fields = parse_fields(playing_reply)
+            if playing_fields.get("playing") == "true":
+                break
+            time.sleep(0.02)
+        checks.check(playing_fields.get("playing") == "true",
+                     "codec state shows playback while the melody plays",
+                     f"got {playing_reply!r}")
+        if playing_fields.get("playing") == "true":
+            checks.check(playing_fields.get("play-hz") == "16000",
+                         "codec plays at 16000 Hz",
+                         f"got {playing_fields.get('play-hz')!r}")
+            checks.check(playing_fields.get("muted") == "false",
+                         "codec is not muted",
+                         f"got {playing_fields.get('muted')!r}")
+            try:
+                level = float(playing_fields.get("level-dbfs", "-999"))
+            except ValueError:
+                level = -999.0
+            checks.check(level > -60,
+                         "codec reports nonzero audio level while playing",
+                         f"level-dbfs={playing_fields.get('level-dbfs')!r}")
+
+        wait_log(proc, log_path, r"^STAGE: ready$", args.boot_timeout,
+                 "STAGE: ready")
+
+        checks.check(ctrl.cmd("part list") ==
+                     "ok display touch codec led battery",
+                     "part list has display touch codec led battery",
+                     f"got {ctrl.cmd('part list')!r}")
+
+        reply = ctrl.cmd("part display state")
+        expected = ("ok asleep=false backlight=true format=rgba-rows "
+                    "height=320 invert=true madctl=8 on=true width=240")
+        checks.check(reply == expected, "display state is on, 240x320, rotated 8",
+                     f"got {reply!r}")
+
+        reply = ctrl.cmd("part touch state")
+        checks.check(reply == "ok in_reset=false touched=false",
+                     "touch state starts released", f"got {reply!r}")
+
+        reply = ctrl.cmd("part battery state")
+        checks.check(reply == "ok adc_mv=1850 battery_mv=3700",
+                     "battery state starts at 1850/3700 mV", f"got {reply!r}")
+
+        reply = ctrl.cmd("part led state")
+        led = parse_fields(reply)
+        checks.check(led.get("0") == "#001000" and led.get("pixels") == "1" and
+                     led.get("frames") == "1",
+                     "LED state is one pixel with colour #001000",
+                     f"got {reply!r}")
+
+        reply = ctrl.cmd("part codec state")
+        codec = parse_fields(reply)
+        checks.check(codec.get("playing") == "false" and
+                     codec.get("play-hz") == "16000" and
+                     codec.get("muted") == "false" and
+                     codec.get("amplifier") == "true" and
+                     codec.get("volume-db") == "0",
+                     "codec stopped after the melody, still at 16000 Hz",
+                     f"got {reply!r}")
+
+        # Initial full frame: 8 colour bars inside a 3-pixel white border.
+        reply = ctrl.cmd("part display render")
+        frame = parse_render(reply)
+        if frame is None:
+            checks.check(False, "initial display render returns the full frame",
+                         "got 'ok' (no changed rows)")
+        else:
+            checks.check(frame.first == 0 and frame.count == H,
+                         "initial frame covers all 320 rows",
+                         f"first={frame.first}, count={frame.count}")
+            checks.check(frame.pixels == BASE_FRAME,
+                         "initial frame matches the colour bars and white border",
+                         f"frame is {len(frame.pixels)} bytes")
+        reply = ctrl.cmd("part display render")
+        checks.check(reply == "ok", "display render returns no change when idle",
+                     f"got {reply[:80]!r}")
+
+        # Touch down: marker drawn at (120, 160), only its 15 rows change.
+        reply = ctrl.cmd(f"part touch input down:{TOUCH_X},{TOUCH_Y}")
+        checks.check(reply == "ok", "touch down at 120,160 is accepted",
+                     f"got {reply!r}")
+        reply = wait_touch_state(ctrl, True)
+        fields = parse_fields(reply)
+        checks.check(fields.get("in_reset") == "false" and
+                     fields.get("touched") == "true" and
+                     fields.get("x") == str(TOUCH_X) and
+                     fields.get("y") == str(TOUCH_Y),
+                     "touch state is touched=true at 120,160 while finger is down",
+                     f"got {reply!r}")
+        wait_log_check(checks, proc, log_path,
+                       rf"^TOUCH: x={TOUCH_X} y={TOUCH_Y}$", 2.0,
+                       "UART logs TOUCH: x=120 y=160",
+                       "the touch down UART line")
+        time.sleep(0.25)
+        reply = ctrl.cmd("part display render")
+        frame = parse_render(reply)
+        if frame is None:
+            checks.check(False, "touch down draws the marker rows",
+                         "got 'ok' (no changed rows)")
+        else:
+            checks.check(frame.first == TOUCH_Y - 7 and frame.count == 15,
+                         "touch down changes only the 15 marker rows",
+                         f"first={frame.first}, count={frame.count}")
+            checks.check(frame.pixels == EXPECTED_MARKER_ROWS,
+                         "touch marker frame matches the black and white rings",
+                         f"frame is {len(frame.pixels)} bytes")
+
+        # Touch up: marker is removed and the bars come back.
+        reply = ctrl.cmd("part touch input up")
+        checks.check(reply == "ok", "touch up is accepted", f"got {reply!r}")
+        reply = wait_touch_state(ctrl, False)
+        fields = parse_fields(reply)
+        checks.check(fields.get("in_reset") == "false" and
+                     fields.get("touched") == "false",
+                     "touch state is touched=false after release",
+                     f"got {reply!r}")
+        wait_log_check(checks, proc, log_path, r"^TOUCH: released$", 2.0,
+                       "UART logs TOUCH: released", "the touch release UART line")
+        time.sleep(0.25)
+        reply = ctrl.cmd("part display render")
+        frame = parse_render(reply)
+        if frame is None:
+            checks.check(False, "touch up restores the test pattern rows",
+                         "got 'ok' (no changed rows)")
+        else:
+            checks.check(frame.first == TOUCH_Y - 7 and frame.count == 15,
+                         "touch up changes only the 15 marker rows",
+                         f"first={frame.first}, count={frame.count}")
+            checks.check(frame.pixels == EXPECTED_RESTORED_ROWS,
+                         "touch up restores the colour bars under the marker",
+                         f"frame is {len(frame.pixels)} bytes")
+
+        # Battery: change the cell voltage; the firmware re-reads every 5 s.
+        reply = ctrl.cmd("part battery input set:voltage=3.6")
+        checks.check(reply == "ok", "battery voltage can be set to 3.6 V",
+                     f"got {reply!r}")
+        reply = wait_battery_state(ctrl, "ok adc_mv=1800 battery_mv=3600")
+        checks.check(reply == "ok adc_mv=1800 battery_mv=3600",
+                     "battery part reads 1800/3600 mV after the change",
+                     f"got {reply!r}")
+        wait_log_check(checks, proc, log_path,
+                       r"^BATTERY: adc_mv=1800 battery_mv=3600$", 8.0,
+                       "UART logs BATTERY: adc_mv=1800 battery_mv=3600",
+                       "the changed battery UART line")
+        reply = ctrl.cmd("part battery state")
+        checks.check(reply == "ok adc_mv=1800 battery_mv=3600",
+                     "battery state stays at 1800/3600 mV",
+                     f"got {reply!r}")
+
+        reply = ctrl.cmd("part clock")
+        clock = re.fullmatch(r"ok (\d+)", reply)
+        checks.check(clock is not None and int(clock.group(1)) > 4000,
+                     "emulated clock has advanced", f"got {reply!r}")
+
+        # Wait for the emulator to exit cleanly at its --timeout.
+        remaining = max(5.0, args.run_timeout + 5.0 - (time.monotonic() - started))
+        try:
+            rc = proc.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            checks.check(False, "emulator exits at its timeout",
+                         f"still running after {remaining:g}s")
+            proc.kill()
+            rc = proc.wait()
+        checks.check(rc == 0, "emulator exits with code 0 at its timeout",
+                     f"exit code {rc}")
+        log_handle.close()
+        log_handle = None
+
+        text = read_log(log_path)
+        lines = [line.strip() for line in text.splitlines()]
+
+        stages = [line[len("STAGE:"):].strip() for line in lines
+                  if line.startswith("STAGE:")]
+        missing = [stage for stage in EXPECTED_STAGES if stage not in stages]
+        checks.check(not missing, "all expected STAGE lines are present",
+                     f"missing {missing}; got {stages}")
+        checks.check(stages == EXPECTED_STAGES,
+                     "STAGE lines are complete and in order",
+                     f"got {stages}")
+
+        checks.check("SD: mounted 4 MiB" in lines,
+                     "SD card mounts as 4 MiB", "no 'SD: mounted 4 MiB' line")
+        checks.check("SD: file hello.txt" in lines,
+                     "SD card lists hello.txt", "no 'SD: file hello.txt' line")
+
+        checks.check(f"TOUCH: x={TOUCH_X} y={TOUCH_Y}" in lines,
+                     "UART log has the touch down line",
+                     "no 'TOUCH: x=120 y=160' line")
+        checks.check("TOUCH: released" in lines,
+                     "UART log has the touch release line",
+                     "no 'TOUCH: released' line")
+
+        battery_lines = [line for line in lines if line.startswith("BATTERY: ")]
+        checks.check("BATTERY: adc_mv=1850 battery_mv=3700" in battery_lines,
+                     "UART log has the initial battery line",
+                     f"got {battery_lines}")
+        checks.check("BATTERY: adc_mv=1800 battery_mv=3600" in battery_lines,
+                     "UART log has the changed battery line",
+                     f"got {battery_lines}")
+
+        checks.check("Timeout reached after" in text,
+                     "emulator log shows the timeout exit",
+                     "no 'Timeout reached after' line")
+        errors = [line for line in lines if re.search(
+            r"(?i)(\[ERROR|^ERROR:|ESP_ERROR_CHECK failed|Guru Meditation|"
+            r"panic'ed|abort\(\))", line)]
+        checks.check(not errors, "no firmware errors or panics in the log",
+                     "; ".join(errors[:3]))
+
+        check_audio(checks, wav_path)
+    except CheckFailure as exc:
+        checks.check(False, "emulator check run", str(exc))
+        if log_path.is_file():
+            tail = read_log(log_path).splitlines()[-40:]
+            if tail:
+                print("--- last 40 lines of emulator log ---")
+                for line in tail:
+                    print(line)
+    finally:
+        if ctrl is not None:
+            ctrl.close()
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        if log_handle is not None:
+            log_handle.close()
+
+    if checks.failures:
+        print(f"\nFAILED: {len(checks.failures)} check(s) failed, "
+              f"{checks.passed} passed")
+        for name in checks.failures:
+            print(f"  - {name}")
+        return 1
+    print(f"\nPASSED: {checks.passed} checks passed")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--firmware", default="lcdwiki_es3c28p_demo.bin")
+    parser.add_argument("--board", default="board.json")
+    parser.add_argument("--wav", default="tone.wav")
+    parser.add_argument("--log", default="emu.log")
+    parser.add_argument("--run-timeout", type=float, default=20.0,
+                        help="emulator --timeout in seconds")
+    parser.add_argument("--boot-timeout", type=float, default=15.0,
+                        help="seconds to wait for boot stages")
+    args = parser.parse_args()
+    return run_checks(args, Checks())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

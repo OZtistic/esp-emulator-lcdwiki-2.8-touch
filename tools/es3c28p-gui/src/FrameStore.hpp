@@ -16,6 +16,16 @@ struct FrameUpdate {
 
 Q_DECLARE_METATYPE(FrameUpdate)
 
+// Reply to `part display render`: no change, a checked frame update, or an error.
+struct RenderReply {
+    enum class Kind { NoChange, Frame, Error };
+    Kind kind = Kind::Error;
+    FrameUpdate frame;
+    QString error;
+};
+
+RenderReply parseRenderReply(const QByteArray& line);
+
 // Full panel image, built up from changed rows. Used by the canvas.
 // The caller must pass an update that EmuControlClient already checked.
 class FrameStore {
