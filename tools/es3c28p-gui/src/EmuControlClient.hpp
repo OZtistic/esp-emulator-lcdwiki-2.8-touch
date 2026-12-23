@@ -30,8 +30,10 @@ signals:
     void statusText(const QString& text);
     void errorText(const QString& text);
     void frameUpdate(FrameUpdate update);
-    void frameTiming(double ms, int firstRow, int rowCount);
+    void frameTiming(double ms, double decodeMs, int firstRow, int rowCount);
     void pingMeasured(double ms);
+    void stalled(const QString& reason);
+    void replyReceived();
 
 private slots:
     void onConnected();
@@ -41,6 +43,7 @@ private slots:
     void tryConnectNow();
     void requestRender();
     void onPingTimer();
+    void onReplyTimeout();
 
 private:
     struct Pending {
@@ -57,11 +60,13 @@ private:
     void handleLine(const QByteArray& line);
     void scheduleNextRender(int delayMs);
     void trySendPing();
+    void restartReplyTimer();
 
     QTcpSocket* m_socket = nullptr;
     QTimer* m_retryTimer = nullptr;
     QTimer* m_renderTimer = nullptr;
     QTimer* m_pingTimer = nullptr;
+    QTimer* m_replyTimer = nullptr;
     QByteArray m_readBuffer;
     QQueue<Pending> m_pending;
     QString m_host;

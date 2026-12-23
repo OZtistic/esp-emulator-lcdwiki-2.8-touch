@@ -113,7 +113,7 @@ void testAdaptivePolling() {
     RenderPoll poll;
     CHECK(poll.fastPollsRemaining() == 0);
     CHECK(poll.onNoChange() == RenderPoll::IdleMs);
-    CHECK(RenderPoll::IdleMs == 25);
+    CHECK(RenderPoll::IdleMs == 15);
     CHECK(RenderPoll::FastMs == 5);
     CHECK(RenderPoll::FastPolls == 40);
 
@@ -219,46 +219,48 @@ void testPingPriority() {
         });
     };
 
-    // The first render request goes out, and no ping goes out before its reply.
-    CHECK(waitReceived(1));
+    // On connect the client asks for a full redraw, then the first render.
+    CHECK(waitReceived(2));
     pumpEvents(40);
     drainServer();
-    CHECK(received.size() == 1);
-    CHECK(received.value(0) == QStringLiteral("part display render"));
+    CHECK(received.size() == 2);
+    CHECK(received.value(0) == QStringLiteral("part display input redraw"));
+    CHECK(received.value(1) == QStringLiteral("part display render"));
+    CHECK(pingCount == 0);
 
-    // Queue another command behind the render, then answer the render first.
-    // The frame reply emits frameUpdate, so the test knows the reply was handled.
+    // Queue another command behind the render, then answer the redraw first.
     client.sendCommand(QStringLiteral("reset"));
-    CHECK(waitReceived(2));
-    CHECK(received.value(1) == QStringLiteral("reset"));
+    CHECK(waitReceived(3));
+    CHECK(received.value(2) == QStringLiteral("reset"));
 
     QByteArray pixel;
     pixel.append(QByteArray::fromHex("ff0000ff"));
+    sendReply(QByteArrayLiteral("ok"));
     sendReply(makeRenderReply(0, 1, 1, 1, pixel));
     CHECK(waitUntil([&] { return frameUpdates == 1; }));
     pumpEvents(40);
     drainServer();
     // The first render reply sets the ping due, but the reset is still pending,
     // so the ping must wait for an empty queue.
-    CHECK(received.size() == 2);
+    CHECK(received.size() == 3);
     CHECK(pingCount == 0);
 
     // The reset reply drains the queue, so the ping is sent next, before any
     // new render poll.
     sendReply(QByteArrayLiteral("ok"));
-    CHECK(waitReceived(3));
-    CHECK(received.value(2) == QStringLiteral("ping"));
+    CHECK(waitReceived(4));
+    CHECK(received.value(3) == QStringLiteral("ping"));
 
     // The next render stays deferred while the ping is in flight.
     pumpEvents(40);
     drainServer();
-    CHECK(received.size() == 3);
+    CHECK(received.size() == 4);
     CHECK(pingCount == 0);
 
     // The ping reply resumes the render poll and reports the round trip.
     sendReply(QByteArrayLiteral("ok"));
-    CHECK(waitReceived(4));
-    CHECK(received.value(3) == QStringLiteral("part display render"));
+    CHECK(waitReceived(5));
+    CHECK(received.value(4) == QStringLiteral("part display render"));
     CHECK(pingCount == 1);
     CHECK(lastPingMs >= 0.0);
     CHECK(frameUpdates == 1);
@@ -276,6 +278,8 @@ void testProcessCommands() {
     const QString start = EmuProcessCommand::startScript(
         tag, QStringLiteral("/home/agent/esp-emu-run/es3c28p"), 5555, 5556);
     CHECK(start == QStringLiteral(
+                       "command -v esp-emu >/dev/null 2>&1 || "
+                       "{ echo 'esp-emu not found in WSL; use Setup to check it' >&2; exit 127; }; "
                        "cd '/home/agent/esp-emu-run/es3c28p' && exec -a es3c28p-gui-4242 "
                        "esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin "
                        "--psram-size 8M --cosim-board board.json "

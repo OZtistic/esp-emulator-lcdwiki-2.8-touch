@@ -41,6 +41,19 @@ constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b)
     return static_cast<uint16_t>((r & 0xF8) << 8 | (g & 0xFC) << 3 | b >> 3);
 }
 
+constexpr uint16_t kColours[] = {
+    rgb565(255, 0, 0),   rgb565(255, 128, 0), rgb565(255, 255, 0),
+    rgb565(0, 255, 0),   rgb565(0, 255, 255), rgb565(0, 0, 255),
+    rgb565(255, 0, 255), rgb565(255, 255, 255),
+};
+constexpr int kColourCount = static_cast<int>(sizeof(kColours) / sizeof(kColours[0]));
+
+uint16_t pattern_colour(int x, int y)
+{
+    if (x < 3 || x >= W - 3 || y < 3 || y >= H - 3) return 0xFFFF;
+    return kColours[x * kColourCount / W];
+}
+
 void fill_rect(int x0, int y0, int x1, int y1, uint16_t colour)
 {
     if (x0 < 0) x0 = 0;
@@ -53,6 +66,60 @@ void fill_rect(int x0, int y0, int x1, int y1, uint16_t colour)
             s_fb[y * W + x] = wire;
         }
     }
+}
+
+bool clip_rect(int &x0, int &y0, int &x1, int &y1)
+{
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= W) x1 = W - 1;
+    if (y1 >= H) y1 = H - 1;
+    return x0 <= x1 && y0 <= y1;
+}
+
+void restore_rect(int x0, int y0, int x1, int y1)
+{
+    if (!clip_rect(x0, y0, x1, y1)) return;
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            const uint16_t c = pattern_colour(x, y);
+            s_fb[y * W + x] = static_cast<uint16_t>((c >> 8) | (c << 8));
+        }
+    }
+}
+
+esp_err_t send_pixels(const void *data, std::size_t bytes)
+{
+    xSemaphoreTake(s_done, 0);
+    esp_err_t err = esp_lcd_panel_io_tx_color(s_io, 0x2C, data, bytes);
+    if (err != ESP_OK) return err;
+    if (xSemaphoreTake(s_done, pdMS_TO_TICKS(2000)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    return ESP_OK;
+}
+
+esp_err_t flush_rect(int x0, int y0, int x1, int y1)
+{
+    if (!clip_rect(x0, y0, x1, y1)) return ESP_OK;
+    const int w = x1 - x0 + 1;
+    const int h = y1 - y0 + 1;
+    // Marker redraws are 15 x 15 pixels; larger areas use the whole frame.
+    constexpr int kMaxWindow = 64 * 64;
+    if (w * h > kMaxWindow) return flush();
+    static uint16_t window[kMaxWindow];
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            window[y * w + x] = s_fb[(y0 + y) * W + (x0 + x)];
+        }
+    }
+    const uint8_t cols[4] = {static_cast<uint8_t>(x0 >> 8), static_cast<uint8_t>(x0 & 0xFF),
+                             static_cast<uint8_t>(x1 >> 8), static_cast<uint8_t>(x1 & 0xFF)};
+    const uint8_t rows[4] = {static_cast<uint8_t>(y0 >> 8), static_cast<uint8_t>(y0 & 0xFF),
+                             static_cast<uint8_t>(y1 >> 8), static_cast<uint8_t>(y1 & 0xFF)};
+    esp_err_t err = send_cmd(0x2A, cols, sizeof(cols));
+    if (err != ESP_OK) return err;
+    err = send_cmd(0x2B, rows, sizeof(rows));
+    if (err != ESP_OK) return err;
+    return send_pixels(window, w * h * sizeof(uint16_t));
 }
 
 // The ILI9341V init list from docs/ILI9341V_Init.txt (2.8" IPS).
@@ -148,40 +215,33 @@ esp_err_t init()
 
 void draw_test_pattern()
 {
-    fill_rect(0, 0, W - 1, H - 1, 0x0000);
-    static constexpr uint16_t kColours[] = {
-        rgb565(255, 0, 0),   rgb565(255, 128, 0), rgb565(255, 255, 0),
-        rgb565(0, 255, 0),   rgb565(0, 255, 255), rgb565(0, 0, 255),
-        rgb565(255, 0, 255), rgb565(255, 255, 255),
-    };
-    constexpr int kCount = static_cast<int>(sizeof(kColours) / sizeof(kColours[0]));
-    for (int i = 0; i < kCount; ++i) {
-        int x0 = i * W / kCount;
-        int x1 = (i + 1) * W / kCount - 1;
-        fill_rect(x0, 0, x1, H - 1, kColours[i]);
-    }
-    // White border.
-    fill_rect(0, 0, W - 1, 2, 0xFFFF);
-    fill_rect(0, H - 3, W - 1, H - 1, 0xFFFF);
-    fill_rect(0, 0, 2, H - 1, 0xFFFF);
-    fill_rect(W - 3, 0, W - 1, H - 1, 0xFFFF);
+    restore_rect(0, 0, W - 1, H - 1);
 }
 
 void draw_marker(int x, int y)
 {
-    fill_rect(x - 7, y - 7, x + 7, y + 7, 0x0000);
-    fill_rect(x - 5, y - 5, x + 5, y + 5, 0xFFFF);
-    fill_rect(x - 3, y - 3, x + 3, y + 3, 0x0000);
-    fill_rect(x - 1, y - 1, x + 1, y + 1, 0xFFFF);
+    fill_rect(x - kMarkerHalf, y - kMarkerHalf, x + kMarkerHalf, y + kMarkerHalf, 0x0000);
+    fill_rect(x - kMarkerHalf + 2, y - kMarkerHalf + 2, x + kMarkerHalf - 2,
+              y + kMarkerHalf - 2, 0xFFFF);
+    fill_rect(x - kMarkerHalf + 4, y - kMarkerHalf + 4, x + kMarkerHalf - 4,
+              y + kMarkerHalf - 4, 0x0000);
+    fill_rect(x - kMarkerHalf + 6, y - kMarkerHalf + 6, x + kMarkerHalf - 6,
+              y + kMarkerHalf - 6, 0xFFFF);
+}
+
+void restore_marker(int x, int y)
+{
+    restore_rect(x - kMarkerHalf, y - kMarkerHalf, x + kMarkerHalf, y + kMarkerHalf);
 }
 
 esp_err_t flush()
 {
-    xSemaphoreTake(s_done, 0);
-    esp_err_t err = esp_lcd_panel_io_tx_color(s_io, 0x2C, s_fb, sizeof(s_fb));
-    if (err != ESP_OK) return err;
-    if (xSemaphoreTake(s_done, pdMS_TO_TICKS(2000)) != pdTRUE) return ESP_ERR_TIMEOUT;
-    return ESP_OK;
+    return send_pixels(s_fb, sizeof(s_fb));
+}
+
+esp_err_t flush_marker(int x, int y)
+{
+    return flush_rect(x - kMarkerHalf, y - kMarkerHalf, x + kMarkerHalf, y + kMarkerHalf);
 }
 
 }  // namespace lcd

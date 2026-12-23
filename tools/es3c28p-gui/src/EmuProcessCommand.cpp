@@ -9,6 +9,8 @@ QString tagForPid(qint64 pid) {
 QString startScript(const QString& tag, const QString& runFolder, quint16 uartPort,
                     quint16 controlPort) {
     return QStringLiteral(
+               "command -v esp-emu >/dev/null 2>&1 || "
+               "{ echo 'esp-emu not found in WSL; use Setup to check it' >&2; exit 127; }; "
                "cd '%1' && exec -a %2 esp-emu --chip esp32s3 "
                "--firmware lcdwiki_es3c28p_demo.bin --psram-size 8M "
                "--cosim-board board.json --uart-tcp 127.0.0.1:%3 "

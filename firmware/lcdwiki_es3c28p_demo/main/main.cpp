@@ -88,6 +88,11 @@ extern "C" void app_main(void)
     uint16_t last_x = 0;
     uint16_t last_y = 0;
     TickType_t last_battery = xTaskGetTickCount();
+    const auto flush_marker = [](int x, int y) {
+        if (lcd::flush_marker(x, y) != ESP_OK) {
+            std::printf("ERROR: display flush failed\n");
+        }
+    };
 
     for (;;) {
         bool touched = false;
@@ -96,19 +101,19 @@ extern "C" void app_main(void)
         if (touch::read(touched, x, y) == ESP_OK) {
             if (touched && (!was_touched || x != last_x || y != last_y)) {
                 std::printf("TOUCH: x=%u y=%u\n", static_cast<unsigned>(x), static_cast<unsigned>(y));
-                lcd::draw_marker(x, y);
-                if (lcd::flush() != ESP_OK) {
-                    std::printf("ERROR: display flush failed\n");
+                if (was_touched) {
+                    lcd::restore_marker(last_x, last_y);
+                    flush_marker(last_x, last_y);
                 }
+                lcd::draw_marker(x, y);
+                flush_marker(x, y);
                 was_touched = true;
                 last_x = x;
                 last_y = y;
             } else if (!touched && was_touched) {
                 std::printf("TOUCH: released\n");
-                lcd::draw_test_pattern();
-                if (lcd::flush() != ESP_OK) {
-                    std::printf("ERROR: display flush failed\n");
-                }
+                lcd::restore_marker(last_x, last_y);
+                flush_marker(last_x, last_y);
                 was_touched = false;
             }
         }

@@ -191,6 +191,14 @@ impl Device for Ili9341 {
         )
     }
 
+    /// `redraw` marks the whole panel changed, so the next `render` returns
+    /// every row. A viewer calls it after it connects or reconnects.
+    fn on_input(&mut self, name: &str) {
+        if name == "redraw" {
+            self.dirty = Some((0, HEIGHT - 1));
+        }
+    }
+
     /// The rows that changed since the last call, after the header: RGBA,
     /// rows top to bottom, in the panel's native portrait orientation. A
     /// panel that is off, asleep or unlit is dark, whatever its memory holds.
@@ -453,6 +461,17 @@ mod tests {
         assert_eq!(p.state().unwrap().get("invert"), Some("true"));
         cmd(&mut p, INVOFF, &[]);
         assert_eq!(p.state().unwrap().get("invert"), Some("false"));
+    }
+
+    #[test]
+    fn redraw_input_hands_out_the_whole_panel_again() {
+        let mut p = lit_panel();
+        assert!(p.render().is_none(), "nothing new after the first render");
+        p.on_input("redraw");
+        let (first, rows, px) = rendered(&mut p);
+        assert_eq!((first, rows), (0, HEIGHT));
+        assert_eq!(px.len(), WIDTH * HEIGHT * 4);
+        assert!(p.render().is_none(), "redraw is handed out once");
     }
 
     #[test]

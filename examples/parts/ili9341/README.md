@@ -44,7 +44,9 @@ shows `on`, `asleep`, `backlight`, `invert`, `madctl`, and `width=240`,
 - The BGR bit is kept in `madctl` but does not swap colours: the panel is
   correct with the init value `0x08`.
 
-It has no interactions: the firmware is what changes it.
+The `redraw` input marks the whole panel changed, so the next `render`
+returns all rows. A viewer sends `part display input redraw` after it
+connects or reconnects. Other inputs do nothing.
 
 ## Wire it
 

@@ -4,37 +4,70 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QMetaObject>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QThread>
+#include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
 
 #include "DisplayCanvas.hpp"
 #include "EmuControlClient.hpp"
 #include "EmuProcess.hpp"
+#include "EmuProcessCommand.hpp"
 #include "EmuUartClient.hpp"
+
+namespace {
+
+QString shellQuote(const QString& text) {
+    QString escaped = text;
+    escaped.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QStringLiteral("'") + escaped + QStringLiteral("'");
+}
+
+QString findRepoRoot() {
+    QDir dir(QCoreApplication::applicationDirPath());
+    for (int i = 0; i < 8; ++i) {
+        if (QFileInfo::exists(dir.filePath(
+                QStringLiteral("examples/boards/lcdwiki_es3c28p/board.json")))) {
+            return dir.absolutePath();
+        }
+        if (!dir.cdUp()) {
+            break;
+        }
+    }
+    return {};
+}
+
+} // namespace
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), m_process(new EmuProcess(this)) {
     m_settings.load();
     setupUi();
     setupWorkers();
+    m_startTimer = new QTimer(this);
+    m_startTimer->setSingleShot(true);
+    connect(m_startTimer, &QTimer::timeout, this, &MainWindow::onStateTimeout);
     connect(m_process, &EmuProcess::runningChanged, this, &MainWindow::onEmuRunning);
     connect(m_process, &EmuProcess::stoppingChanged, this, &MainWindow::onEmuStopping);
     connect(m_process, &EmuProcess::outputLine, this, &MainWindow::onEmuOutput);
@@ -65,6 +98,9 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (m_startTimer) {
+        m_startTimer->stop();
+    }
     if (m_process && m_process->isActive()) {
         m_closing = true;
         if (m_process->isRunning() && !m_process->isStopping()) {
@@ -94,6 +130,7 @@ void MainWindow::setupUi() {
     m_startAction = toolbar->addAction(tr("Start"));
     m_stopAction = toolbar->addAction(tr("Stop"));
     m_attachAction = toolbar->addAction(tr("Attach..."));
+    m_setupAction = toolbar->addAction(tr("Setup..."));
     toolbar->addSeparator();
     m_resetAction = toolbar->addAction(tr("Reset"));
     m_enLowAction = toolbar->addAction(tr("EN low"));
@@ -163,6 +200,7 @@ void MainWindow::setupUi() {
     connect(m_startAction, &QAction::triggered, this, &MainWindow::onStartClicked);
     connect(m_stopAction, &QAction::triggered, this, &MainWindow::onStopClicked);
     connect(m_attachAction, &QAction::triggered, this, &MainWindow::onAttachClicked);
+    connect(m_setupAction, &QAction::triggered, this, &MainWindow::onSetupClicked);
     connect(m_resetAction, &QAction::triggered, this, &MainWindow::onResetClicked);
     connect(m_enLowAction, &QAction::triggered, this, &MainWindow::onEnLowClicked);
     connect(m_enHighAction, &QAction::triggered, this, &MainWindow::onEnHighClicked);
@@ -187,9 +225,12 @@ void MainWindow::setupWorkers() {
     connect(m_control, &EmuControlClient::connectedChanged, this, &MainWindow::onControlConnected);
     connect(m_control, &EmuControlClient::statusText, this, &MainWindow::onControlStatus);
     connect(m_control, &EmuControlClient::errorText, this, &MainWindow::onControlError);
+    connect(m_control, &EmuControlClient::stalled, this, &MainWindow::onControlStalled);
+    connect(m_control, &EmuControlClient::replyReceived, this, &MainWindow::onControlReply);
     connect(m_control, &EmuControlClient::frameUpdate, this, &MainWindow::onFrameUpdate);
     connect(m_control, &EmuControlClient::frameTiming, this, &MainWindow::onFrameTiming);
     connect(m_control, &EmuControlClient::pingMeasured, this, &MainWindow::onPingMeasured);
+    connect(m_canvas, &DisplayCanvas::firstPaintTimed, this, &MainWindow::onFirstPaintTimed);
     m_controlThread->start();
 
     m_uartThread = new QThread(this);
@@ -264,30 +305,52 @@ bool MainWindow::processRunning() const {
 void MainWindow::updateActions() {
     const bool active = processRunning();
     const bool stopping = m_process && m_process->isStopping();
-    m_startAction->setEnabled(!active && !m_controlConnected && !m_uartConnected &&
-                              !m_attachedMode);
+    const bool idle = !active && !m_controlConnected && !m_uartConnected && !m_attachedMode;
+    m_startAction->setEnabled(idle && !stopping);
     m_stopAction->setEnabled((active && !stopping) || m_controlConnected ||
                              m_uartConnected || m_attachedMode);
     m_attachAction->setEnabled(true);
+    m_setupAction->setEnabled(idle && !stopping);
     m_resetAction->setEnabled(m_controlConnected);
     m_enLowAction->setEnabled(m_controlConnected);
     m_enHighAction->setEnabled(m_controlConnected);
     m_screenshotAction->setEnabled(m_canvas && m_canvas->hasFrame());
 }
 
+void MainWindow::setState(SessionState state) {
+    m_state = state;
+    updateConnectionLabel();
+    updateActions();
+}
+
 void MainWindow::updateConnectionLabel() {
     QString text;
-    if (m_controlConnected && m_uartConnected) {
-        text = m_attachedMode ? tr("Connected (attached)") : tr("Connected (WSL)");
-    } else if (m_controlConnected || m_uartConnected) {
-        text = m_attachedMode ? tr("Connected (attached), waiting for links...")
-                              : tr("Connected, waiting for links...");
-    } else if (m_process && m_process->isStopping()) {
-        text = tr("Stopping emulator...");
-    } else if (processRunning() || m_attachedMode) {
-        text = m_attachedMode ? tr("Attaching...") : tr("Starting emulator...");
-    } else {
+    switch (m_state) {
+    case SessionState::Stopped:
         text = tr("Stopped");
+        break;
+    case SessionState::Starting:
+        text = m_attachedMode ? tr("Attaching...") : tr("Starting emulator...");
+        break;
+    case SessionState::Connected:
+        if (m_controlConnected && m_uartConnected) {
+            text = m_attachedMode ? tr("Connected (attached)") : tr("Connected (WSL)");
+        } else if (m_controlConnected || m_uartConnected) {
+            text = m_attachedMode ? tr("Connected (attached), waiting for links...")
+                                  : tr("Connected, waiting for links...");
+        } else {
+            text = tr("Connected");
+        }
+        break;
+    case SessionState::Stalled:
+        text = tr("Stalled, retrying control...");
+        break;
+    case SessionState::Stopping:
+        text = tr("Stopping emulator...");
+        break;
+    case SessionState::Failed:
+        text = tr("Failed");
+        break;
     }
     m_connLabel->setText(text);
 }
@@ -306,6 +369,8 @@ void MainWindow::clearRunState() {
     m_frameLabel->setText(tr("Frame: -"));
     m_touchPending = false;
     m_pingLogged = false;
+    m_paintLogged = false;
+    m_awaitingReplyAfterStall = false;
     m_frameCount = 0;
 }
 
@@ -315,21 +380,25 @@ void MainWindow::onStartClicked() {
     }
     m_attachedMode = false;
     clearRunState();
+    setState(SessionState::Starting);
+    m_startTimer->start(15000);
     m_process->start(m_settings.wslDistro, m_settings.runFolder, m_settings.uartPort,
                      m_settings.controlPort);
     connectClients(QStringLiteral("127.0.0.1"), m_settings.uartPort, m_settings.controlPort);
-    updateConnectionLabel();
-    updateActions();
 }
 
 void MainWindow::onStopClicked() {
+    m_startTimer->stop();
+    m_attachedMode = false;
     disconnectClients();
     if (m_process && m_process->isRunning()) {
         m_process->stop();
+    } else if (m_process && !m_process->isStopping()) {
+        setState(SessionState::Stopped);
+    } else {
+        updateConnectionLabel();
+        updateActions();
     }
-    m_attachedMode = false;
-    updateConnectionLabel();
-    updateActions();
 }
 
 void MainWindow::onAttachClicked() {
@@ -370,8 +439,158 @@ void MainWindow::onAttachClicked() {
     disconnectClients();
     clearRunState();
     connectClients(m_settings.host, m_settings.uartPort, m_settings.controlPort);
-    updateConnectionLabel();
-    updateActions();
+    setState(SessionState::Starting);
+    m_startTimer->start(15000);
+}
+
+void MainWindow::onSetupClicked() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Emulator setup"));
+    dialog.resize(460, 260);
+    QFormLayout* layout = new QFormLayout(&dialog);
+    QLineEdit* distroEdit = new QLineEdit(m_settings.wslDistro, &dialog);
+    QLineEdit* folderEdit = new QLineEdit(m_settings.runFolder, &dialog);
+    layout->addRow(tr("WSL distro"), distroEdit);
+    layout->addRow(tr("Run folder"), folderEdit);
+
+    QLabel* status = new QLabel(tr("Check esp-emu and copy run files before Start."), &dialog);
+    status->setWordWrap(true);
+    QPushButton* checkButton = new QPushButton(tr("Check esp-emu"), &dialog);
+    QPushButton* copyButton = new QPushButton(tr("Copy run files"), &dialog);
+    QHBoxLayout* actions = new QHBoxLayout();
+    actions->addWidget(checkButton);
+    actions->addWidget(copyButton);
+    actions->addStretch(1);
+    layout->addRow(actions);
+    layout->addRow(status);
+    QDialogButtonBox* buttons =
+        new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addRow(buttons);
+
+    connect(checkButton, &QPushButton::clicked, &dialog, [&] {
+        const QString distro = distroEdit->text().trimmed();
+        if (distro.isEmpty()) {
+            status->setText(tr("Enter a WSL distro."));
+        } else if (checkEspEmu(distro)) {
+            status->setText(tr("esp-emu found in WSL distro '%1'.").arg(distro));
+        } else {
+            status->setText(tr("esp-emu not found in WSL distro '%1'.").arg(distro));
+        }
+    });
+    connect(copyButton, &QPushButton::clicked, &dialog, [&] {
+        const QString distro = distroEdit->text().trimmed();
+        const QString runFolder = folderEdit->text().trimmed();
+        if (distro.isEmpty() || runFolder.isEmpty()) {
+            status->setText(tr("Enter a WSL distro and a run folder."));
+            return;
+        }
+        const QString repo = findRepoRoot();
+        struct CopyFile {
+            QString source;
+            QString name;
+            bool optional;
+        };
+        QList<CopyFile> files;
+        const auto add = [&](const QString& relative, const QString& name, bool optional = false) {
+            files.append({QDir(repo).filePath(relative), name, optional});
+        };
+        add(QStringLiteral("examples/boards/lcdwiki_es3c28p/board.json"),
+            QStringLiteral("board.json"));
+        add(QStringLiteral("firmware/lcdwiki_es3c28p_demo/lcdwiki_es3c28p_demo.bin"),
+            QStringLiteral("lcdwiki_es3c28p_demo.bin"));
+        const QStringList parts = {QStringLiteral("ili9341"), QStringLiteral("ft6336g"),
+                                   QStringLiteral("es8311"), QStringLiteral("ws2812"),
+                                   QStringLiteral("battery")};
+        for (const QString& part : parts) {
+            add(QStringLiteral("examples/parts/%1/target/wasm32-unknown-unknown/release/%1.wasm")
+                    .arg(part),
+                part + QStringLiteral(".wasm"));
+        }
+        add(QStringLiteral("examples/boards/lcdwiki_es3c28p/card.img"),
+            QStringLiteral("card.img"), true);
+
+        QStringList missing;
+        QStringList optionalMissing;
+        QString script = QStringLiteral("set -e\nmkdir -p %1\n").arg(shellQuote(runFolder));
+        int copied = 0;
+        for (const CopyFile& file : files) {
+            if (!QFileInfo::exists(file.source)) {
+                if (file.optional) {
+                    optionalMissing.append(file.name);
+                } else {
+                    missing.append(file.name);
+                }
+                continue;
+            }
+            script += QStringLiteral("cp \"$(wslpath -u %1)\" %2\n")
+                          .arg(shellQuote(file.source),
+                               shellQuote(runFolder + QLatin1Char('/') + file.name));
+            ++copied;
+        }
+        if (!missing.isEmpty()) {
+            status->setText(tr("Missing source files: %1").arg(missing.join(QStringLiteral(", "))));
+            return;
+        }
+        script += QStringLiteral("echo copied %1 files\n").arg(copied);
+        QProcess copyProcess;
+        copyProcess.start(QStringLiteral("wsl.exe"),
+                          EmuProcessCommand::wslArguments(distro, script));
+        if (!copyProcess.waitForFinished(20000) ||
+            copyProcess.exitStatus() != QProcess::NormalExit || copyProcess.exitCode() != 0) {
+            copyProcess.kill();
+            status->setText(tr("Copy failed. Check the WSL distro and run folder."));
+            return;
+        }
+        QString message = tr("Copied %1 files to %2.").arg(copied).arg(runFolder);
+        if (!optionalMissing.isEmpty()) {
+            message += QLatin1Char(' ') +
+                       tr("Not copied (missing): %1.")
+                           .arg(optionalMissing.join(QStringLiteral(", ")));
+        }
+        status->setText(message);
+    });
+
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QString distro = distroEdit->text().trimmed();
+    const QString runFolder = folderEdit->text().trimmed();
+    if (!distro.isEmpty()) {
+        m_settings.wslDistro = distro;
+    }
+    if (!runFolder.isEmpty()) {
+        m_settings.runFolder = runFolder;
+    }
+    m_settings.save();
+}
+
+bool MainWindow::checkEspEmu(const QString& distro) {
+    if (distro.isEmpty()) {
+        return false;
+    }
+    QProcess probe;
+    probe.start(QStringLiteral("wsl.exe"),
+                EmuProcessCommand::wslArguments(distro, QStringLiteral("command -v esp-emu")));
+    if (!probe.waitForFinished(15000)) {
+        probe.kill();
+        probe.waitForFinished(500);
+        appendLogLine(tr("[gui] esp-emu check timed out"), true);
+        return false;
+    }
+    const QByteArray out = probe.readAllStandardOutput().trimmed();
+    const QByteArray err = probe.readAllStandardError().trimmed();
+    const bool ok = probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0 &&
+                    !out.isEmpty();
+    if (!ok) {
+        appendLogLine(tr("[gui] esp-emu check failed (exit %1): %2 %3")
+                          .arg(probe.exitCode())
+                          .arg(QString::fromLocal8Bit(out))
+                          .arg(QString::fromLocal8Bit(err)),
+                      true);
+    }
+    return ok;
 }
 
 void MainWindow::onResetClicked() {
@@ -429,16 +648,26 @@ void MainWindow::onControlConnected(bool connected) {
     }
     m_controlConnected = connected;
     if (connected) {
-        m_pingLogged = false;
+        m_startTimer->stop();
         m_pingLabel->setText(tr("Ping: ..."));
         appendLogLine(tr("[gui] control connected"), true);
-    } else {
-        m_touchPending = false;
-        m_pingLabel->setText(tr("Ping: -"));
-        appendLogLine(tr("[gui] control disconnected"), true);
+        if (!m_awaitingReplyAfterStall) {
+            setState(SessionState::Connected);
+        } else {
+            updateConnectionLabel();
+            updateActions();
+        }
+        return;
     }
-    updateConnectionLabel();
-    updateActions();
+    m_touchPending = false;
+    m_pingLabel->setText(tr("Ping: -"));
+    appendLogLine(tr("[gui] control disconnected"), true);
+    if (m_state == SessionState::Connected) {
+        setState(SessionState::Stalled);
+    } else {
+        updateConnectionLabel();
+        updateActions();
+    }
 }
 
 void MainWindow::onControlStatus(const QString& text) {
@@ -447,6 +676,46 @@ void MainWindow::onControlStatus(const QString& text) {
 
 void MainWindow::onControlError(const QString& text) {
     appendLogLine(QStringLiteral("[gui] error: ") + text, true);
+}
+
+void MainWindow::onControlStalled(const QString& reason) {
+    appendLogLine(tr("[gui] control stalled: %1").arg(reason), true);
+    m_awaitingReplyAfterStall = true;
+    setState(SessionState::Stalled);
+}
+
+void MainWindow::onControlReply() {
+    if (!m_awaitingReplyAfterStall) {
+        return;
+    }
+    m_awaitingReplyAfterStall = false;
+    if (m_controlConnected && m_state == SessionState::Stalled) {
+        setState(SessionState::Connected);
+    } else {
+        updateConnectionLabel();
+        updateActions();
+    }
+}
+
+void MainWindow::onFirstPaintTimed(double ms) {
+    if (m_paintLogged) {
+        return;
+    }
+    m_paintLogged = true;
+    appendLogLine(QStringLiteral("[gui] first paint: %1 ms").arg(ms, 0, 'f', 2), true);
+}
+
+void MainWindow::onStateTimeout() {
+    if (m_state != SessionState::Starting) {
+        return;
+    }
+    appendLogLine(tr("[gui] error: start timed out after 15 s"), true);
+    disconnectClients();
+    m_attachedMode = false;
+    setState(SessionState::Failed);
+    if (m_process && m_process->isRunning()) {
+        m_process->stop();
+    }
 }
 
 void MainWindow::onFrameUpdate(const FrameUpdate& update) {
@@ -460,15 +729,17 @@ void MainWindow::onFrameUpdate(const FrameUpdate& update) {
     }
 }
 
-void MainWindow::onFrameTiming(double ms, int firstRow, int rowCount) {
+void MainWindow::onFrameTiming(double ms, double decodeMs, int firstRow, int rowCount) {
     m_frameLabel->setText(
         tr("Frame: %1 ms (%2 rows)").arg(ms, 0, 'f', 1).arg(rowCount));
     if (m_frameCount == 0) {
-        appendLogLine(QStringLiteral("[gui] first frame: %1 ms (%2 rows, first row %3)")
-                          .arg(ms, 0, 'f', 1)
-                          .arg(rowCount)
-                          .arg(firstRow),
-                      true);
+        appendLogLine(
+            QStringLiteral("[gui] first frame: %1 ms (decode %2 ms, %3 rows, first row %4)")
+                .arg(ms, 0, 'f', 1)
+                .arg(decodeMs, 0, 'f', 2)
+                .arg(rowCount)
+                .arg(firstRow),
+            true);
     }
     ++m_frameCount;
 }
@@ -511,17 +782,33 @@ void MainWindow::onUartLine(const QString& line) {
 }
 
 void MainWindow::onEmuRunning(bool running) {
-    if (!running && !m_attachedMode) {
-        disconnectClients();
+    if (!running) {
+        if (!m_attachedMode) {
+            disconnectClients();
+        }
+        const bool stopping = m_process && m_process->isStopping();
+        if (!stopping &&
+            (m_state == SessionState::Starting || m_state == SessionState::Connected ||
+             m_state == SessionState::Stalled)) {
+            setState(SessionState::Failed);
+        }
     }
     updateConnectionLabel();
     updateActions();
 }
 
 void MainWindow::onEmuStopping(bool stopping) {
-    updateConnectionLabel();
-    updateActions();
-    if (!stopping) {
+    if (stopping) {
+        if (m_state != SessionState::Failed) {
+            setState(SessionState::Stopping);
+        }
+    } else {
+        if (m_state == SessionState::Stopping) {
+            setState(SessionState::Stopped);
+        } else {
+            updateConnectionLabel();
+            updateActions();
+        }
         maybeFinishClose();
     }
 }

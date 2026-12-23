@@ -8,6 +8,7 @@ constexpr int kRetryMs = 150;
 constexpr int kReconnectMs = 250;
 constexpr int kErrorPollMs = 50;
 constexpr int kPingPeriodMs = 1000;
+constexpr int kReplyTimeoutMs = 3000;
 }
 
 EmuControlClient::EmuControlClient(QObject* parent) : QObject(parent) {}
@@ -37,6 +38,10 @@ void EmuControlClient::ensureSocket() {
     m_pingTimer = new QTimer(this);
     m_pingTimer->setSingleShot(true);
     connect(m_pingTimer, &QTimer::timeout, this, &EmuControlClient::onPingTimer);
+
+    m_replyTimer = new QTimer(this);
+    m_replyTimer->setSingleShot(true);
+    connect(m_replyTimer, &QTimer::timeout, this, &EmuControlClient::onReplyTimeout);
 }
 
 void EmuControlClient::resetSessionState() {
@@ -57,6 +62,9 @@ void EmuControlClient::closeSession() {
     }
     if (m_pingTimer) {
         m_pingTimer->stop();
+    }
+    if (m_replyTimer) {
+        m_replyTimer->stop();
     }
     const bool wasConnected = m_connected;
     m_connected = false;
@@ -101,6 +109,10 @@ void EmuControlClient::onConnected() {
         m_retryTimer->stop();
     }
     emit connectedChanged(true);
+    // Ask the display part for all rows, so a fresh or re-attached window
+    // does not stay black.
+    writeCommand(Pending::Kind::Other, QStringLiteral("redraw"),
+                 QStringLiteral("part display input redraw"));
     requestRender();
     // The first ping waits for the first render reply because the render
     // request is still pending here.
@@ -179,6 +191,24 @@ void EmuControlClient::trySendPing() {
     writeCommand(Pending::Kind::Ping, QStringLiteral("ping"), QStringLiteral("ping"));
 }
 
+void EmuControlClient::restartReplyTimer() {
+    if (m_replyTimer) {
+        m_replyTimer->start(kReplyTimeoutMs);
+    }
+}
+
+void EmuControlClient::onReplyTimeout() {
+    if (!m_connected) {
+        return;
+    }
+    const QString reason = tr("Control reply timed out after %1 ms").arg(kReplyTimeoutMs);
+    emit errorText(reason);
+    emit stalled(reason);
+    if (m_socket) {
+        m_socket->abort();
+    }
+}
+
 void EmuControlClient::requestRender() {
     if (!m_connected) {
         return;
@@ -207,11 +237,15 @@ void EmuControlClient::writeCommand(Pending::Kind kind, const QString& label, co
     if (!m_socket || !m_connected) {
         return;
     }
+    const bool wasEmpty = m_pending.isEmpty();
     Pending pending;
     pending.kind = kind;
     pending.label = label;
     pending.timer.start();
     m_pending.enqueue(pending);
+    if (wasEmpty) {
+        restartReplyTimer();
+    }
     m_socket->write(line.toUtf8());
     m_socket->write("\n");
     m_socket->flush();
@@ -223,17 +257,28 @@ void EmuControlClient::handleLine(const QByteArray& line) {
         return;
     }
     const Pending pending = m_pending.dequeue();
+    emit replyReceived();
+    if (m_pending.isEmpty()) {
+        if (m_replyTimer) {
+            m_replyTimer->stop();
+        }
+    } else {
+        restartReplyTimer();
+    }
     const double elapsedMs = double(pending.timer.nsecsElapsed()) / 1.0e6;
 
     if (pending.kind == Pending::Kind::Render) {
         m_renderQueued = false;
+        QElapsedTimer decodeTimer;
+        decodeTimer.start();
         const RenderReply reply = parseRenderReply(line);
+        const double decodeMs = double(decodeTimer.nsecsElapsed()) / 1.0e6;
         int nextDelayMs = kErrorPollMs;
         if (reply.kind == RenderReply::Kind::NoChange) {
             nextDelayMs = m_poll.onNoChange();
         } else if (reply.kind == RenderReply::Kind::Frame) {
             nextDelayMs = m_poll.onFrameChanged();
-            emit frameTiming(elapsedMs, reply.frame.firstRow, reply.frame.rowCount);
+            emit frameTiming(elapsedMs, decodeMs, reply.frame.firstRow, reply.frame.rowCount);
             emit frameUpdate(reply.frame);
         } else {
             emit errorText(reply.error);

@@ -2,7 +2,8 @@
 
 A Qt 6 Windows app that shows the emulated ES3C28P LCD from the WSL
 emulator. It turns mouse input into touch, shows the firmware UART log,
-and controls the emulator process, chip reset, and EN (chip reset pin).
+and controls the emulator process, chip reset, EN (chip reset pin), and
+run folder setup.
 
 This is milestone M0 and M1 only. Peripheral panels (battery, SD card, LED,
 audio, Wi-Fi, BT) come in M2.
@@ -45,13 +46,16 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 
 `es3c28p-gui-tests.exe` runs small checks without the emulator:
 
-- render reply parsing and changed-row framebuffer copy;
-- adaptive render polling state (25 ms idle, 5 ms bursts of 40 polls);
-- ping-priority flow over loopback with a fake control server: first ping
-  after the first render reply, ping at an empty queue, deferred next render
-  while the ping is in flight, queue drain with other commands, and the
-  render poll resumes after the ping reply;
-- WSL process commands (pid tag, start script, stop script, arguments).
+- render reply parsing (direct hex decode to RGBX8888) and changed-row
+  framebuffer copy;
+- adaptive render polling state (15 ms idle, 5 ms bursts of 40 polls);
+- ping-priority flow over loopback with a fake control server: `part display
+  input redraw` and the first render on connect, first ping after the first
+  render reply, ping at an empty queue, deferred next render while the ping
+  is in flight, queue drain with other commands, and the render poll resumes
+  after the ping reply;
+- WSL process commands (pid tag, start script with the esp-emu check, stop
+  script, arguments).
 
 `build.ps1` runs the tests and prints the number of checks. To run them by
 hand: `build/Release/es3c28p-gui-tests.exe`.
@@ -62,9 +66,11 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 
 - **Start**: launches `esp-emu` in WSL with
   `--uart-tcp 127.0.0.1:5555 --control-tcp 127.0.0.1:5556`, then connects
-  the control and UART sockets. The Linux process is named
-  `es3c28p-gui-<app pid>` (with `exec -a`) so Stop only kills the instance
-  this app started.
+  the control and UART sockets. The start script first runs
+  `command -v esp-emu`; if it is missing, the script prints an error and
+  exits with code 127, and the state becomes Failed. The Linux process is
+  named `es3c28p-gui-<app pid>` (with `exec -a`) so Stop only kills the
+  instance this app started.
 - **Stop**: disconnects the sockets and stops the process this app started.
   In attach mode it only disconnects. The WSL stop helper runs in the
   background: the window stays responsive and the status bar shows
@@ -73,6 +79,13 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   and two TCP ports. Use this when you started `esp-emu` yourself with
   `--uart-tcp` and `--control-tcp`. If this app has a local emulator running,
   Attach stops it in the background and then connects to the attached one.
+- **Setup...**: edits the WSL distro and run folder. **Check esp-emu** runs
+  `wsl.exe -d <distro> -- bash -lc "command -v esp-emu"` and shows the
+  result. **Copy run files** copies `board.json`, the firmware `.bin`, the
+  five part `.wasm` files, and `card.img` when it exists, from the repo to
+  the run folder. It walks up from the exe location until it finds the repo
+  root (the folder with `examples/boards/lcdwiki_es3c28p/board.json`). A cold
+  WSL start can take about 6 s, so these checks wait up to 15 to 20 s.
 - **Window close**: if the local emulator is running or stopping, the window
   ignores the close request, starts or waits for the background stop, and
   closes itself when the stop finishes. The window stays responsive while
@@ -91,32 +104,48 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   latency). `[emu]` lines are emulator stderr. The dock can be dragged out
   into its own window. "Pause log" freezes firmware lines; "Clear" empties
   the log.
-- **Status bar**: link state, last `STAGE:` line, ping round-trip time,
+- **Status bar**: session state, last `STAGE:` line, ping round-trip time,
   last display frame time and row count, panel coordinate under the mouse,
-  and touch-to-log time.
+  and touch-to-log time. States are Stopped, Starting (15 s timeout),
+  Connected, Stalled (control replies time out), Stopping, and Failed.
 
 The app uses one control socket and one UART socket. The control thread
-polls `part display render` with one request in flight, applies only
-changed rows to a 240 x 320 RGBA image, and paints that in the canvas.
+polls `part display render` with one request in flight, decodes the reply
+hex directly into a 240 x 320 RGBX8888 image, and repaints only the changed
+rows in the canvas. On each connect it sends `part display input redraw`
+before the first render, so a new or re-attached window gets all 320 rows
+and does not stay black. A control reply has a 3000 ms timeout. On timeout
+the app logs it, aborts the socket, shows `Stalled, retrying control...`,
+and reconnects. The state stays Stalled until a reply arrives again; that
+reply also includes a full redraw.
 A ping is sent only when no other control request is pending. The first
 ping waits for the first render reply. When a ping is due, the next render
 poll waits until the ping finishes. So the ping value is the
 control round trip and does not include render time. The first ping log line
 is written after the first frame.
-The poll has a 25 ms idle gap and a 5 ms burst for 200 ms after a frame
-change or touch input, to keep idle CPU low and touch response quick.
+The poll has a 15 ms idle gap and a 5 ms burst for 200 ms after a frame
+change or touch input, to keep touch response quick. The first frame and
+first paint log lines include decode time and paint time.
 
 ## Measured on 2026-12-23 (WSL emulator)
 
-- Ping: 1.3 to 6.3 ms on loopback.
-- First full frame (320 rows): 9.2 to 13.0 ms. Changed-row frames: 2.0 to
-  6.2 ms (15 to 116 rows).
+The first numbers were measured before the 15 ms poll and paint changes.
+
+- Ping: 1.0 to 2.4 ms on loopback after the priority ping change. Earlier
+  run: 1.3 to 6.3 ms.
+- First full frame (320 rows): 11.0 to 15.0 ms after direct decode, with
+  decode 1.8 to 2.6 ms and first paint 0.7 to 0.8 ms. Earlier run: 9.2 to
+  13.0 ms. Changed-row frames: 4.4 to 6.5 ms (15 to 47 rows); earlier run
+  2.0 to 6.2 ms (15 to 116 rows).
 - Mouse press to first `TOUCH:` log line: 9.9 to 24.7 ms.
 - Reset to `STAGE: ready`: 4.6 to 4.8 s (includes about 3.75 s of melody).
 - EN high to `STAGE: ready`: 4.7 to 4.8 s. With EN low, the chip stays in
   reset and the firmware does not boot.
-- Idle CPU of the app: 1.56% of one core (owned emulator) and 2.19%
-  (attached emulator), over 5 s.
+- Idle CPU of the app at the 15 ms poll: 4.06% of one core over 5 s (owned
+  emulator) and 5.94% over 5 s (attached emulator). Over 10 s: 4.53% owned
+  and 4.69% attached. The old 25 ms poll measured 1.56% owned and 2.19%
+  attached over 5 s, so the 15 ms poll uses about two to three times more
+  idle CPU.
 - Screenshot: 240 x 320 PNG (1,068 bytes) with the expected bar colors.
 
 I retested Start, touch, Stop, Attach, Reset, EN low/high, and Screenshot
@@ -131,6 +160,19 @@ left. Attach worked to an external emulator (default ports 5555/5556), from
 a running local emulator to an external emulator on 5565/5566, and Stop in
 attached mode disconnected without stopping the external emulator. The
 unit checks still passed.
+
+After the setup, timeout, and redraw changes, I retested on the rebuilt app:
+Setup Check esp-emu found esp-emu and Copy run files copied the seven files
+(no `card.img` in the repo). Start showed the first frame, decode time,
+first paint, and first ping with no redraw errors. A touch drag left no
+trail and the status bar showed a 15-row frame. Attach showed a full 320-row
+frame and the colour bars, not a black screen. With the external emulator
+paused (`kill -STOP`), the control reply timed out after 3000 ms and the
+state stayed `Stalled, retrying control...`. After `kill -CONT`, a reply
+arrived, the state returned to Connected (attached), and the full redraw
+arrived. The unit checks still passed. The firmware headless check passed
+46 checks earlier. Idle CPU at the 15 ms poll was measured later: see the
+idle CPU note above.
 
 ## WSL networking
 

@@ -15,6 +15,7 @@ class QDockWidget;
 class QLabel;
 class QPlainTextEdit;
 class QThread;
+class QTimer;
 
 class DisplayCanvas;
 class EmuControlClient;
@@ -34,6 +35,7 @@ private slots:
     void onStartClicked();
     void onStopClicked();
     void onAttachClicked();
+    void onSetupClicked();
     void onResetClicked();
     void onEnLowClicked();
     void onEnHighClicked();
@@ -42,8 +44,12 @@ private slots:
     void onControlConnected(bool connected);
     void onControlStatus(const QString& text);
     void onControlError(const QString& text);
+    void onControlStalled(const QString& reason);
+    void onControlReply();
+    void onFirstPaintTimed(double ms);
+    void onStateTimeout();
     void onFrameUpdate(const FrameUpdate& update);
-    void onFrameTiming(double ms, int firstRow, int rowCount);
+    void onFrameTiming(double ms, double decodeMs, int firstRow, int rowCount);
     void onPingMeasured(double ms);
     void onUartConnected(bool connected);
     void onUartLine(const QString& line);
@@ -56,6 +62,8 @@ private slots:
     void onHoverPosition(int x, int y);
 
 private:
+    enum class SessionState { Stopped, Starting, Connected, Stalled, Stopping, Failed };
+
     void setupUi();
     void setupWorkers();
     void connectClients(const QString& host, quint16 uartPort, quint16 controlPort);
@@ -65,8 +73,10 @@ private:
     void updateActions();
     void updateConnectionLabel();
     void clearRunState();
+    void setState(SessionState state);
     void maybeFinishClose();
     bool processRunning() const;
+    bool checkEspEmu(const QString& distro);
 
     Settings m_settings;
 
@@ -84,6 +94,7 @@ private:
     QAction* m_startAction = nullptr;
     QAction* m_stopAction = nullptr;
     QAction* m_attachAction = nullptr;
+    QAction* m_setupAction = nullptr;
     QAction* m_resetAction = nullptr;
     QAction* m_enLowAction = nullptr;
     QAction* m_enHighAction = nullptr;
@@ -96,13 +107,17 @@ private:
     QLabel* m_touchLatencyLabel = nullptr;
     QLabel* m_pingLabel = nullptr;
     QLabel* m_frameLabel = nullptr;
+    QTimer* m_startTimer = nullptr;
 
+    SessionState m_state = SessionState::Stopped;
     bool m_controlConnected = false;
     bool m_uartConnected = false;
     bool m_attachedMode = false;
     bool m_closing = false;
     bool m_touchPending = false;
     bool m_pingLogged = false;
+    bool m_awaitingReplyAfterStall = false;
+    bool m_paintLogged = false;
     QElapsedTimer m_touchTimer;
     int m_frameCount = 0;
 };

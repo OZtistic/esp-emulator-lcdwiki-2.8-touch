@@ -6,6 +6,7 @@
 #include <QPainter>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 constexpr int kMoveMinGapMs = 10;
@@ -20,11 +21,18 @@ DisplayCanvas::DisplayCanvas(QWidget* parent) : QWidget(parent) {
 }
 
 void DisplayCanvas::applyFrame(const FrameUpdate& frame) {
+    const bool sameSize = m_store.hasFrame() &&
+                          m_store.image().size() == QSize(frame.width, frame.height);
     m_store.apply(frame);
-    update();
+    if (sameSize) {
+        update(rowRect(frame.firstRow, frame.rowCount, frame.height));
+    } else {
+        update();
+    }
 }
 
 void DisplayCanvas::resetFrame() {
+    m_paintTimed = false;
     m_store.clear();
     update();
 }
@@ -66,6 +74,20 @@ QRectF DisplayCanvas::panelRect() const {
     return QRectF((width() - w) / 2.0, (height() - h) / 2.0, w, h);
 }
 
+QRect DisplayCanvas::rowRect(int firstRow, int rowCount, int height) const {
+    const QRectF panel = panelRect();
+    if (panel.isEmpty() || height <= 0) {
+        return rect();
+    }
+    const double y0 = panel.top() + panel.height() * firstRow / height;
+    const double y1 = panel.top() + panel.height() * (firstRow + rowCount) / height;
+    const QRect area(int(std::floor(panel.left())) - 1,
+                     int(std::floor(y0)) - 1,
+                     int(std::ceil(panel.width())) + 2,
+                     int(std::ceil(y1 - y0)) + 2);
+    return area.intersected(rect());
+}
+
 bool DisplayCanvas::mapToPanel(const QPointF& pos, int* x, int* y, bool* inside) const {
     const QRectF rect = panelRect();
     if (rect.isEmpty()) {
@@ -83,25 +105,33 @@ bool DisplayCanvas::mapToPanel(const QPointF& pos, int* x, int* y, bool* inside)
 }
 
 void DisplayCanvas::paintEvent(QPaintEvent* event) {
-    Q_UNUSED(event);
-    QPainter painter(this);
-    painter.fillRect(rect(), QColor(28, 28, 30));
+    QElapsedTimer timer;
+    timer.start();
+    {
+        QPainter painter(this);
+        painter.fillRect(event->rect(), QColor(28, 28, 30));
+        painter.setClipRect(event->rect());
 
-    const QRectF panel = panelRect();
-    if (panel.isEmpty()) {
-        return;
+        const QRectF panel = panelRect();
+        if (!panel.isEmpty()) {
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            painter.drawImage(panel, m_store.image());
+
+            QPen border(QColor(75, 75, 82));
+            border.setWidth(1);
+            painter.setPen(border);
+            painter.drawRect(panel.adjusted(-0.5, -0.5, 0.5, 0.5));
+
+            if (!m_store.hasFrame()) {
+                painter.setPen(QColor(130, 130, 135));
+                painter.drawText(panel.toRect(), Qt::AlignCenter,
+                                 tr("Waiting for display data"));
+            }
+        }
     }
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-    painter.drawImage(panel, m_store.image());
-
-    QPen border(QColor(75, 75, 82));
-    border.setWidth(1);
-    painter.setPen(border);
-    painter.drawRect(panel.adjusted(-0.5, -0.5, 0.5, 0.5));
-
-    if (!m_store.hasFrame()) {
-        painter.setPen(QColor(130, 130, 135));
-        painter.drawText(panel.toRect(), Qt::AlignCenter, tr("Waiting for display data"));
+    if (!m_paintTimed && m_store.hasFrame()) {
+        m_paintTimed = true;
+        emit firstPaintTimed(double(timer.nsecsElapsed()) / 1.0e6);
     }
 }
 

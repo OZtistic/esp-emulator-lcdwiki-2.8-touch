@@ -33,6 +33,7 @@ signals:
     void touchMove(int x, int y);
     void touchUp();
     void hoverPosition(int x, int y);
+    void firstPaintTimed(double ms);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -44,6 +45,7 @@ protected:
 
 private:
     QRectF panelRect() const;
+    QRect rowRect(int firstRow, int rowCount, int height) const;
     bool mapToPanel(const QPointF& pos, int* x, int* y, bool* inside) const;
     void endTouch();
     void flushPendingMove();
@@ -58,4 +60,5 @@ private:
     bool m_hasPendingMove = false;
     QElapsedTimer m_lastMoveSent;
     QTimer m_moveFlushTimer;
+    bool m_paintTimed = false;
 };

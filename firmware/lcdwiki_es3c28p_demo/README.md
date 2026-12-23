@@ -22,8 +22,11 @@ written in C++26 (the ESP-IDF default for chip targets).
    `BATTERY: adc_mv=.. battery_mv=..`. The main loop reads it again every
    5 s and prints when the value changes.
 7. Polls the touch panel every 20 ms. A touch prints `TOUCH: x=.. y=..` and
-   draws a marker at that pixel; releasing prints `TOUCH: released` and
-   redraws the test pattern. The touch report is read in one I2C transfer.
+   draws a 15 x 15 marker at that pixel; drags restore the old marker
+   rectangle and draw the new one, so no trail remains. Releasing prints
+   `TOUCH: released` and restores only the marker rectangle. The touch report
+   is read in one I2C transfer. The panel is flushed in rectangles of up to
+   64 x 64 pixels with window commands; larger rectangles use a full flush.
 
 ## Output
 

@@ -96,6 +96,7 @@ One command a line to the control channel, one answer a line:
 |---|---|
 | `part list` | `ok display touch codec led battery` |
 | `part display render` | `ok HEX`: changed rows as RGBA, after the 8-byte header; `ok` alone when nothing changed |
+| `part display input redraw` | `ok`: the next `part display render` returns all 320 rows |
 | `part display state` | `ok asleep=false backlight=true format=rgba-rows height=320 invert=true madctl=8 on=true width=240` |
 | `part touch state` | `ok in_reset=false touched=false`; while touched: `ok in_reset=false touched=true x=120 y=160` |
 | `part touch input tap:120,160` | `ok`: a finger down and up at x=120, y=160 |
