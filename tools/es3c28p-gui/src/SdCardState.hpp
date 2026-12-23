@@ -27,6 +27,14 @@ inline void setSdCardNoCard(SdCardState* state, const QString& note) {
     state->note = note;
 }
 
+inline void setSdCardUnknown(SdCardState* state, const QString& note) {
+    if (!state) {
+        return;
+    }
+    *state = {};
+    state->note = note;
+}
+
 // Apply one firmware UART line from the demo's storage.cpp output.
 inline bool applySdCardLine(const QString& line, SdCardState* state) {
     if (!state) {

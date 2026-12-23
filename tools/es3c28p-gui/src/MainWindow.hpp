@@ -14,11 +14,13 @@ class QComboBox;
 class QDockWidget;
 class QLabel;
 class QPlainTextEdit;
+class QProcess;
 class QThread;
 class QTimer;
 
 class BatteryDock;
 class DisplayCanvas;
+class LedDock;
 class SdCardDock;
 class EmuControlClient;
 class EmuProcess;
@@ -80,8 +82,14 @@ private:
     void setState(SessionState state);
     void maybeFinishClose();
     void requestBatteryState();
+    void requestLedState();
+    void startEmulator();
+    void finishRunFolderCheck(QProcess* probe, bool cancel);
+    void cancelRunFolderCheck();
+    void showRunFolderCheckError();
     bool processRunning() const;
     bool checkEspEmu(const QString& distro);
+    void showRunFilesMessage(const QString& message);
 
     Settings m_settings;
 
@@ -96,6 +104,7 @@ private:
     QDockWidget* m_logDock = nullptr;
     QCheckBox* m_pauseBox = nullptr;
     BatteryDock* m_batteryDock = nullptr;
+    LedDock* m_ledDock = nullptr;
     SdCardDock* m_sdDock = nullptr;
 
     QAction* m_startAction = nullptr;
@@ -115,7 +124,9 @@ private:
     QLabel* m_pingLabel = nullptr;
     QLabel* m_frameLabel = nullptr;
     QTimer* m_startTimer = nullptr;
-    QTimer* m_batteryPollTimer = nullptr;
+    QTimer* m_startCheckTimer = nullptr;
+    QTimer* m_pollTimer = nullptr;
+    QProcess* m_startCheckProcess = nullptr;
 
     SessionState m_state = SessionState::Stopped;
     bool m_controlConnected = false;

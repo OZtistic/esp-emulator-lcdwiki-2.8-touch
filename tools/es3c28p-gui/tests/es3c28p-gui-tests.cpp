@@ -20,6 +20,7 @@
 #include "EmuControlClient.hpp"
 #include "EmuProcessCommand.hpp"
 #include "FrameStore.hpp"
+#include "LedState.hpp"
 #include "RenderPoll.hpp"
 #include "RunFiles.hpp"
 #include "SdCardState.hpp"
@@ -194,6 +195,45 @@ void testBatteryStateParsing() {
     CHECK(!parseBatteryState(QStringLiteral("ok my_battery_mv=3700 adc_mv=1850"), &reading));
 }
 
+void testLedStateParsing() {
+    LedState state;
+    CHECK(parseLedState(QStringLiteral("ok frames=1 pixels=1 0=#001000"), &state));
+    CHECK(state.frames == 1);
+    CHECK(state.pixels == 1);
+    CHECK(state.colors.size() == 1);
+    CHECK(state.colors.value(0) == QStringLiteral("#001000"));
+
+    CHECK(parseLedState(QStringLiteral("ok 1=#010203 pixels=2 frames=3 0=#AABBCC"),
+                        &state));
+    CHECK(state.frames == 3);
+    CHECK(state.pixels == 2);
+    CHECK(state.colors.size() == 2);
+    CHECK(state.colors.value(0) == QStringLiteral("#aabbcc"));
+    CHECK(state.colors.value(1) == QStringLiteral("#010203"));
+
+    CHECK(parseLedState(QStringLiteral("ok frames=0 pixels=0"), &state));
+    CHECK(state.frames == 0);
+    CHECK(state.pixels == 0);
+    CHECK(state.colors.isEmpty());
+
+    state = {};
+    CHECK(!parseLedState(QStringLiteral("err no led"), &state));
+    CHECK(!parseLedState(QStringLiteral("okay frames=1 pixels=1 0=#001000"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=1 pixels=1"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=1"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok pixels=1 0=#001000"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=-1 pixels=0"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=1x pixels=1 0=#001000"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=1 pixels=1 0=#00100"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=1 pixels=1 0=#00100g"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=1 pixels=2 0=#001000"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=1 pixels=1 1=#001000"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=1 pixels=1 0=#001000 0=#001000"), &state));
+    CHECK(!parseLedState(QStringLiteral("ok frames=1 pixels=1 0=#001000 1=#001000"),
+                         &state));
+    CHECK(state.colors.isEmpty());
+}
+
 void testSdCardStateParsing() {
     SdCardState state;
     CHECK(state.mount == SdCardState::Mount::Unknown);
@@ -248,6 +288,16 @@ void testSdCardStateParsing() {
     CHECK(applySdCardLine(QStringLiteral("SD: could not list /sdcard"), &state));
     CHECK(state.mount == SdCardState::Mount::Mounted);
     CHECK(state.note == QStringLiteral("could not list /sdcard"));
+
+    state.files.append(QStringLiteral("old.txt"));
+    setSdCardUnknown(&state, QStringLiteral("Press Reset to read the SD card."));
+    CHECK(state.mount == SdCardState::Mount::Unknown);
+    CHECK(state.sizeMiB == 0);
+    CHECK(state.files.isEmpty());
+    CHECK(state.note == QStringLiteral("Press Reset to read the SD card."));
+    CHECK(applySdCardLine(QStringLiteral("SD: mounted 4 MiB"), &state));
+    CHECK(state.mount == SdCardState::Mount::Mounted);
+    CHECK(state.note.isEmpty());
 }
 
 void testSetupRunFiles() {
@@ -313,6 +363,32 @@ void testSetupRunFiles() {
     CHECK(files.value(7).path == missingCard);
     CHECK(!files.value(7).exists);
     CHECK(files.value(7).required);
+}
+
+void testRunFolderCheck() {
+    SetupFile board;
+    board.name = QStringLiteral("board.json");
+    SetupFile card;
+    card.name = QStringLiteral("card.img");
+    card.required = false;
+    card.isCard = true;
+    const QList<SetupFile> files = {board, card};
+
+    const QString script = runFolderCheckScript(
+        QStringLiteral("/home/agent/esp-emu-run/es3c28p"), files);
+    CHECK(script == QStringLiteral(
+                       "[ -f '/home/agent/esp-emu-run/es3c28p/board.json' ] || "
+                       "printf '%s\\n' 'board.json'; "
+                       "[ -f '/home/agent/esp-emu-run/es3c28p/card.img' ] || "
+                       "printf '%s\\n' 'card.img'"));
+    CHECK(runFolderCheckScript(QStringLiteral("/tmp/run's"), files)
+              .startsWith(QStringLiteral("[ -f '/tmp/run'\\''s/board.json' ] || ")));
+
+    QStringList missing = parseMissingRunFiles(QStringLiteral("board.json\r\n\ncard.img\n"));
+    CHECK(missing.size() == 2);
+    CHECK(missing.value(0) == QStringLiteral("board.json"));
+    CHECK(missing.value(1) == QStringLiteral("card.img"));
+    CHECK(parseMissingRunFiles(QString()).isEmpty());
 }
 
 void testPingPriority() {
@@ -471,8 +547,10 @@ int main(int argc, char** argv) {
     testFramebufferParsing();
     testAdaptivePolling();
     testBatteryStateParsing();
+    testLedStateParsing();
     testSdCardStateParsing();
     testSetupRunFiles();
+    testRunFolderCheck();
     testPingPriority();
     testProcessCommands();
     if (g_failures != 0) {

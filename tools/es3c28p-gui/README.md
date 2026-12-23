@@ -1,12 +1,12 @@
-# ES3C28P desktop wrapper (M1 core, battery dock, SD card dock)
+# ES3C28P desktop wrapper (M1 core, battery dock, SD card dock, LED dock)
 
 A Qt 6 Windows app that shows the emulated ES3C28P LCD from the WSL
 emulator. It turns mouse input into touch, shows the firmware UART log,
 and controls the emulator process, chip reset, EN (chip reset pin), and
 run folder setup.
 
-This is milestone M0 and M1, plus the battery and SD card docks from M2.
-Other peripheral panels (LED, audio, Wi-Fi, BT) come later in M2.
+This is milestone M0 and M1, plus the battery, SD card, and LED docks from
+M2. Other peripheral panels (audio, Wi-Fi, BT) come later in M2.
 
 ## Requirements
 
@@ -51,10 +51,12 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 - adaptive render polling state (25 ms idle, 5 ms bursts of 40 polls);
 - battery state reply parsing (`adc_mv`, `battery_mv`, field order, bad
   replies);
+- LED state reply parsing (`frames`, `pixels`, pixel colors, field order, bad
+  replies);
 - SD card UART line parsing (`SD: mounted`, `SD: file`, `SD: no card`, card
   replacement, malformed lines);
 - Setup run file checklist (required files, default and selected `card.img`,
-  missing states);
+  missing states) and the Start run folder check script and output parsing;
 - ping-priority flow over loopback with a fake control server: `part display
   input redraw` and the first render on connect, first ping after the first
   render reply, ping at an empty queue, deferred next render while the ping
@@ -76,7 +78,10 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   `command -v esp-emu`; if it is missing, the script prints an error and
   exits with code 127, and the state becomes Failed. The Linux process is
   named `es3c28p-gui-<app pid>` (with `exec -a`) so Stop only kills the
-  instance this app started.
+  instance this app started. Before launch, Start checks the run folder in
+  WSL for each file in the Setup run file list, including `card.img`. If a
+  file is missing, it shows a plain message with an **Open Setup** button
+  instead of starting.
 - **Stop**: disconnects the sockets and stops the process this app started.
   In attach mode it only disconnects. The WSL stop helper runs in the
   background: the window stays responsive and the status bar shows
@@ -122,6 +127,11 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   until the control channel connects. Start and Attach set the slider back
   to 3.70 V. Stop or a control disconnect clears the readback and samples
   and disables the slider.
+- **LED dock**: shows the WS2812 state and color from the firmware. It polls
+  `part led state` every 500 ms and shows `State: set` after a frame latches,
+  `State: no frame` before that, the frame and pixel counts, and the color
+  swatch and hex for the first pixel. Start, Attach, Stop, or a control
+  disconnect resets it to `-`.
 - **SD card dock**: shows `Mounted: yes` or `Mounted: no`, the card size in
   MiB, and the root file names. It reads the firmware UART lines `SD:
   mounted <n> MiB`, `SD: file <name>`, `SD: no card (...)`, and `SD: could
@@ -129,8 +139,9 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   is invalid (`Card image is invalid or unreadable.`) or when `card.img` is
   missing from the run folder (`card.img is missing from the run folder.`).
   Start and Attach reset it to `-`. Stop or a UART disconnect resets it too.
-  On Attach to an emulator that already booted, the dock stays at `-` until a
-  Reset prints the SD lines again.
+  On Attach to an emulator that already booted, the dock stays at `-` and
+  shows `Press Reset to read the SD card.` until a Reset prints the SD lines
+  again.
 - **UART log dock**: shows lines from UART0. Gray `[gui]` lines are app
   messages (connection state, reset, EN, first frame, first ping, touch
   latency). `[emu]` lines are emulator stderr. The dock can be dragged out
@@ -222,6 +233,6 @@ Only the attach dialog edits the ports now. Window layout is saved in M2.
 
 ## Not in M1
 
-- LED, audio, microphone, Wi-Fi, and BT panels.
+- Audio, microphone, Wi-Fi, and BT panels.
 - Live audio playback.
 - Flashing the real board.

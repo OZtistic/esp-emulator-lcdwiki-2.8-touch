@@ -15,6 +15,9 @@ qt_add_executable(es3c28p-gui
     src/BatteryDock.hpp
     src/BatteryDock.cpp
     src/BatteryState.hpp
+    src/LedDock.hpp
+    src/LedDock.cpp
+    src/LedState.hpp
     src/SdCardDock.hpp
     src/SdCardDock.cpp
     src/SdCardState.hpp

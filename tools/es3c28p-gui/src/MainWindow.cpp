@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QList>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QMetaObject>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -34,6 +35,8 @@
 
 #include "BatteryDock.hpp"
 #include "BatteryState.hpp"
+#include "LedDock.hpp"
+#include "LedState.hpp"
 #include "RunFiles.hpp"
 #include "SdCardDock.hpp"
 #include "DisplayCanvas.hpp"
@@ -43,12 +46,6 @@
 #include "EmuUartClient.hpp"
 
 namespace {
-
-QString shellQuote(const QString& text) {
-    QString escaped = text;
-    escaped.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
-    return QStringLiteral("'") + escaped + QStringLiteral("'");
-}
 
 QString findRepoRoot() {
     QDir dir(QCoreApplication::applicationDirPath());
@@ -74,9 +71,23 @@ MainWindow::MainWindow(QWidget* parent)
     m_startTimer = new QTimer(this);
     m_startTimer->setSingleShot(true);
     connect(m_startTimer, &QTimer::timeout, this, &MainWindow::onStateTimeout);
-    m_batteryPollTimer = new QTimer(this);
-    m_batteryPollTimer->setInterval(500);
-    connect(m_batteryPollTimer, &QTimer::timeout, this, &MainWindow::requestBatteryState);
+    m_startCheckTimer = new QTimer(this);
+    m_startCheckTimer->setSingleShot(true);
+    connect(m_startCheckTimer, &QTimer::timeout, this, [this] {
+        if (!m_startCheckProcess) {
+            return;
+        }
+        finishRunFolderCheck(m_startCheckProcess, true);
+        updateConnectionLabel();
+        updateActions();
+        showRunFolderCheckError();
+    });
+    m_pollTimer = new QTimer(this);
+    m_pollTimer->setInterval(500);
+    connect(m_pollTimer, &QTimer::timeout, this, [this] {
+        requestBatteryState();
+        requestLedState();
+    });
     connect(m_process, &EmuProcess::runningChanged, this, &MainWindow::onEmuRunning);
     connect(m_process, &EmuProcess::stoppingChanged, this, &MainWindow::onEmuStopping);
     connect(m_process, &EmuProcess::outputLine, this, &MainWindow::onEmuOutput);
@@ -86,6 +97,7 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    cancelRunFolderCheck();
     if (m_control) {
         QMetaObject::invokeMethod(
             m_control, [client = m_control] { client->disconnectFromHost(); },
@@ -107,6 +119,7 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    cancelRunFolderCheck();
     if (m_startTimer) {
         m_startTimer->stop();
     }
@@ -190,7 +203,10 @@ void MainWindow::setupUi() {
     m_sdDock = new SdCardDock(this);
     addDockWidget(Qt::RightDockWidgetArea, m_sdDock);
     splitDockWidget(m_batteryDock, m_sdDock, Qt::Vertical);
-    resizeDocks({m_batteryDock, m_sdDock}, {230, 230}, Qt::Horizontal);
+    m_ledDock = new LedDock(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_ledDock);
+    splitDockWidget(m_sdDock, m_ledDock, Qt::Vertical);
+    resizeDocks({m_batteryDock, m_sdDock, m_ledDock}, {230, 230, 230}, Qt::Horizontal);
     connect(m_batteryDock, &BatteryDock::voltageRequested, this,
             &MainWindow::onBatteryVoltageRequested);
 
@@ -324,12 +340,13 @@ bool MainWindow::processRunning() const {
 void MainWindow::updateActions() {
     const bool active = processRunning();
     const bool stopping = m_process && m_process->isStopping();
+    const bool checking = m_startCheckProcess != nullptr;
     const bool idle = !active && !m_controlConnected && !m_uartConnected && !m_attachedMode;
-    m_startAction->setEnabled(idle && !stopping);
+    m_startAction->setEnabled(idle && !stopping && !checking);
     m_stopAction->setEnabled((active && !stopping) || m_controlConnected ||
-                             m_uartConnected || m_attachedMode);
-    m_attachAction->setEnabled(true);
-    m_setupAction->setEnabled(idle && !stopping);
+                             m_uartConnected || m_attachedMode || checking);
+    m_attachAction->setEnabled(!checking);
+    m_setupAction->setEnabled(idle && !stopping && !checking);
     m_resetAction->setEnabled(m_controlConnected);
     m_enLowAction->setEnabled(m_controlConnected);
     m_enHighAction->setEnabled(m_controlConnected);
@@ -343,6 +360,10 @@ void MainWindow::setState(SessionState state) {
 }
 
 void MainWindow::updateConnectionLabel() {
+    if (m_startCheckProcess) {
+        m_connLabel->setText(tr("Checking run files..."));
+        return;
+    }
     QString text;
     switch (m_state) {
     case SessionState::Stopped:
@@ -386,11 +407,12 @@ void MainWindow::clearRunState() {
     m_touchLatencyLabel->setText(tr("Touch->log: -"));
     m_pingLabel->setText(tr("Ping: -"));
     m_frameLabel->setText(tr("Frame: -"));
-    if (m_batteryPollTimer) {
-        m_batteryPollTimer->stop();
-    }
+    m_pollTimer->stop();
     if (m_batteryDock) {
         m_batteryDock->reset();
+    }
+    if (m_ledDock) {
+        m_ledDock->reset();
     }
     if (m_sdDock) {
         m_sdDock->reset();
@@ -402,10 +424,7 @@ void MainWindow::clearRunState() {
     m_frameCount = 0;
 }
 
-void MainWindow::onStartClicked() {
-    if (processRunning() || m_controlConnected || m_uartConnected || m_attachedMode) {
-        return;
-    }
+void MainWindow::startEmulator() {
     m_attachedMode = false;
     clearRunState();
     setState(SessionState::Starting);
@@ -415,7 +434,88 @@ void MainWindow::onStartClicked() {
     connectClients(QStringLiteral("127.0.0.1"), m_settings.uartPort, m_settings.controlPort);
 }
 
+void MainWindow::onStartClicked() {
+    if (processRunning() || m_controlConnected || m_uartConnected || m_attachedMode ||
+        m_startCheckProcess) {
+        return;
+    }
+    const QString distro = m_settings.wslDistro.trimmed();
+    const QString runFolder = m_settings.runFolder.trimmed();
+    if (distro.isEmpty() || runFolder.isEmpty()) {
+        showRunFilesMessage(tr("Set the WSL distro and run folder in Setup."));
+        return;
+    }
+    const QList<SetupFile> files = setupRunFiles(findRepoRoot(), m_settings.cardImage);
+    const QString script = runFolderCheckScript(runFolder, files);
+    QProcess* probe = new QProcess(this);
+    m_startCheckProcess = probe;
+    connect(probe, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, probe](int exitCode, QProcess::ExitStatus exitStatus) {
+                if (m_startCheckProcess != probe) {
+                    return;
+                }
+                const QByteArray output = probe->readAllStandardOutput();
+                const bool ok = exitStatus == QProcess::NormalExit && exitCode == 0;
+                finishRunFolderCheck(probe, false);
+                updateConnectionLabel();
+                updateActions();
+                if (!ok) {
+                    showRunFolderCheckError();
+                    return;
+                }
+                const QStringList missing =
+                    parseMissingRunFiles(QString::fromLocal8Bit(output));
+                if (!missing.isEmpty()) {
+                    showRunFilesMessage(
+                        tr("The run folder is missing these files:\n%1\n\n"
+                           "Use Setup to copy the files.")
+                            .arg(missing.join(QLatin1Char('\n'))));
+                    return;
+                }
+                startEmulator();
+            });
+    connect(probe, &QProcess::errorOccurred, this,
+            [this, probe](QProcess::ProcessError error) {
+                if (m_startCheckProcess != probe || error != QProcess::FailedToStart) {
+                    return;
+                }
+                finishRunFolderCheck(probe, false);
+                updateConnectionLabel();
+                updateActions();
+                showRunFolderCheckError();
+            });
+    updateConnectionLabel();
+    updateActions();
+    m_startCheckTimer->start(15000);
+    probe->start(QStringLiteral("wsl.exe"),
+                 EmuProcessCommand::wslArguments(distro, script));
+}
+
+void MainWindow::finishRunFolderCheck(QProcess* probe, bool cancel) {
+    m_startCheckTimer->stop();
+    m_startCheckProcess = nullptr;
+    if (cancel) {
+        probe->disconnect(this);
+        if (probe->state() != QProcess::NotRunning) {
+            probe->kill();
+            probe->waitForFinished(500);
+        }
+    }
+    probe->deleteLater();
+}
+
+void MainWindow::cancelRunFolderCheck() {
+    if (m_startCheckProcess) {
+        finishRunFolderCheck(m_startCheckProcess, true);
+    }
+}
+
 void MainWindow::onStopClicked() {
+    if (m_startCheckProcess) {
+        cancelRunFolderCheck();
+        setState(SessionState::Stopped);
+        return;
+    }
     m_startTimer->stop();
     m_attachedMode = false;
     disconnectClients();
@@ -679,6 +779,25 @@ void MainWindow::onSetupClicked() {
     m_settings.save();
 }
 
+void MainWindow::showRunFolderCheckError() {
+    showRunFilesMessage(tr("Could not check the run folder in WSL.\n\n"
+                           "Check the WSL distro and run folder in Setup."));
+}
+
+void MainWindow::showRunFilesMessage(const QString& message) {
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(tr("Start check"));
+    box.setTextFormat(Qt::PlainText);
+    box.setText(message);
+    QPushButton* setupButton = box.addButton(tr("Open Setup"), QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Close);
+    box.exec();
+    if (box.clickedButton() == setupButton) {
+        onSetupClicked();
+    }
+}
+
 bool MainWindow::checkEspEmu(const QString& distro) {
     if (distro.isEmpty()) {
         return false;
@@ -764,8 +883,12 @@ void MainWindow::onControlConnected(bool connected) {
         m_startTimer->stop();
         m_pingLabel->setText(tr("Ping: ..."));
         m_batteryDock->setConnected(true);
-        m_batteryPollTimer->start();
+        m_pollTimer->start();
         requestBatteryState();
+        requestLedState();
+        if (m_attachedMode && m_sdDock) {
+            m_sdDock->setResetPrompt();
+        }
         appendLogLine(tr("[gui] control connected"), true);
         if (!m_awaitingReplyAfterStall) {
             setState(SessionState::Connected);
@@ -776,8 +899,11 @@ void MainWindow::onControlConnected(bool connected) {
         return;
     }
     m_touchPending = false;
-    m_batteryPollTimer->stop();
+    m_pollTimer->stop();
     m_batteryDock->setConnected(false);
+    if (m_ledDock) {
+        m_ledDock->reset();
+    }
     m_pingLabel->setText(tr("Ping: -"));
     appendLogLine(tr("[gui] control disconnected"), true);
     if (m_state == SessionState::Connected) {
@@ -816,12 +942,18 @@ void MainWindow::onControlReply() {
 }
 
 void MainWindow::onControlCommandReply(const QString& command, const QString& reply) {
-    if (command != QStringLiteral("part battery state") || !m_batteryDock) {
+    if (command == QStringLiteral("part battery state")) {
+        BatteryReading reading;
+        if (m_batteryDock && parseBatteryState(reply, &reading)) {
+            m_batteryDock->setReadback(reading.adcMv, reading.batteryMv);
+        }
         return;
     }
-    BatteryReading reading;
-    if (parseBatteryState(reply, &reading)) {
-        m_batteryDock->setReadback(reading.adcMv, reading.batteryMv);
+    if (command == QStringLiteral("part led state") && m_ledDock) {
+        LedState state;
+        if (parseLedState(reply, &state)) {
+            m_ledDock->setState(state);
+        }
     }
 }
 
@@ -837,6 +969,12 @@ void MainWindow::onBatteryVoltageRequested(int mv) {
 void MainWindow::requestBatteryState() {
     if (m_controlConnected) {
         sendControl(QStringLiteral("part battery state"));
+    }
+}
+
+void MainWindow::requestLedState() {
+    if (m_controlConnected) {
+        sendControl(QStringLiteral("part led state"));
     }
 }
 

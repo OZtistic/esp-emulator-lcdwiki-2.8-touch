@@ -54,3 +54,31 @@ inline QList<SetupFile> setupRunFiles(const QString& repoRoot, const QString& se
     }
     return files;
 }
+
+inline QString shellQuote(const QString& text) {
+    QString escaped = text;
+    escaped.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QStringLiteral("'") + escaped + QStringLiteral("'");
+}
+
+// Shell script that prints each run file missing from the run folder.
+inline QString runFolderCheckScript(const QString& runFolder, const QList<SetupFile>& files) {
+    QStringList checks;
+    for (const SetupFile& file : files) {
+        const QString path = shellQuote(runFolder + QLatin1Char('/') + file.name);
+        const QString name = shellQuote(file.name);
+        checks.append(QStringLiteral("[ -f %1 ] || printf '%s\\n' %2").arg(path, name));
+    }
+    return checks.join(QStringLiteral("; "));
+}
+
+inline QStringList parseMissingRunFiles(const QString& output) {
+    QStringList missing;
+    for (const QString& line : output.split(QLatin1Char('\n'))) {
+        const QString name = line.trimmed();
+        if (!name.isEmpty()) {
+            missing.append(name);
+        }
+    }
+    return missing;
+}

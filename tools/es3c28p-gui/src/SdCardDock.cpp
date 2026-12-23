@@ -50,6 +50,14 @@ void SdCardDock::setMissingImage() {
     refresh();
 }
 
+void SdCardDock::setResetPrompt() {
+    if (m_state.mount != SdCardState::Mount::Unknown) {
+        return;
+    }
+    setSdCardUnknown(&m_state, tr("Press Reset to read the SD card."));
+    refresh();
+}
+
 void SdCardDock::refresh() {
     switch (m_state.mount) {
     case SdCardState::Mount::Unknown:
