@@ -1,0 +1,214 @@
+#include "DisplayCanvas.hpp"
+
+#include <QFocusEvent>
+#include <QHideEvent>
+#include <QMouseEvent>
+#include <QPainter>
+
+#include <algorithm>
+
+namespace {
+constexpr int kMoveMinGapMs = 10;
+}
+
+DisplayCanvas::DisplayCanvas(QWidget* parent) : QWidget(parent) {
+    setMinimumSize(240, 320);
+    setAttribute(Qt::WA_OpaquePaintEvent, true);
+    setFocusPolicy(Qt::ClickFocus);
+    m_moveFlushTimer.setSingleShot(true);
+    connect(&m_moveFlushTimer, &QTimer::timeout, this, &DisplayCanvas::flushPendingMove);
+}
+
+void DisplayCanvas::applyFrame(const FrameUpdate& frame) {
+    m_store.apply(frame);
+    update();
+}
+
+void DisplayCanvas::resetFrame() {
+    m_store.clear();
+    update();
+}
+
+void DisplayCanvas::setZoom(Zoom zoom) {
+    if (m_zoom == zoom) {
+        return;
+    }
+    m_zoom = zoom;
+    update();
+}
+
+bool DisplayCanvas::saveScreenshot(const QString& path) const {
+    return m_store.savePng(path);
+}
+
+QRectF DisplayCanvas::panelRect() const {
+    const QSize size = m_store.image().size();
+    if (size.isEmpty()) {
+        return {};
+    }
+    double scale = 1.0;
+    switch (m_zoom) {
+    case Zoom::Fit:
+        scale = std::min(double(width()) / size.width(), double(height()) / size.height());
+        break;
+    case Zoom::One:
+        scale = 1.0;
+        break;
+    case Zoom::Two:
+        scale = 2.0;
+        break;
+    }
+    if (scale <= 0.0) {
+        scale = 1.0;
+    }
+    const double w = size.width() * scale;
+    const double h = size.height() * scale;
+    return QRectF((width() - w) / 2.0, (height() - h) / 2.0, w, h);
+}
+
+bool DisplayCanvas::mapToPanel(const QPointF& pos, int* x, int* y, bool* inside) const {
+    const QRectF rect = panelRect();
+    if (rect.isEmpty()) {
+        return false;
+    }
+    const QImage& image = m_store.image();
+    const double u = (pos.x() - rect.left()) / rect.width();
+    const double v = (pos.y() - rect.top()) / rect.height();
+    *x = std::clamp(int(u * image.width()), 0, image.width() - 1);
+    *y = std::clamp(int(v * image.height()), 0, image.height() - 1);
+    if (inside) {
+        *inside = rect.contains(pos);
+    }
+    return true;
+}
+
+void DisplayCanvas::paintEvent(QPaintEvent* event) {
+    Q_UNUSED(event);
+    QPainter painter(this);
+    painter.fillRect(rect(), QColor(28, 28, 30));
+
+    const QRectF panel = panelRect();
+    if (panel.isEmpty()) {
+        return;
+    }
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    painter.drawImage(panel, m_store.image());
+
+    QPen border(QColor(75, 75, 82));
+    border.setWidth(1);
+    painter.setPen(border);
+    painter.drawRect(panel.adjusted(-0.5, -0.5, 0.5, 0.5));
+
+    if (!m_store.hasFrame()) {
+        painter.setPen(QColor(130, 130, 135));
+        painter.drawText(panel.toRect(), Qt::AlignCenter, tr("Waiting for display data"));
+    }
+}
+
+void DisplayCanvas::mousePressEvent(QMouseEvent* event) {
+    if (event->button() != Qt::LeftButton) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+    int x = 0;
+    int y = 0;
+    bool inside = false;
+    if (!mapToPanel(event->position(), &x, &y, &inside) || !inside) {
+        return;
+    }
+    m_touching = true;
+    m_hasPendingMove = false;
+    m_moveFlushTimer.stop();
+    m_lastSentX = x;
+    m_lastSentY = y;
+    m_lastMoveSent.start();
+    grabMouse();
+    emit hoverPosition(x, y);
+    emit touchDown(x, y);
+    event->accept();
+}
+
+void DisplayCanvas::mouseMoveEvent(QMouseEvent* event) {
+    int x = 0;
+    int y = 0;
+    bool inside = false;
+    if (!mapToPanel(event->position(), &x, &y, &inside)) {
+        return;
+    }
+
+    if (!m_touching) {
+        emit hoverPosition(inside ? x : -1, inside ? y : -1);
+        return;
+    }
+
+    emit hoverPosition(x, y);
+    if (x == m_lastSentX && y == m_lastSentY && !m_hasPendingMove) {
+        return;
+    }
+    if (x == m_pendingX && y == m_pendingY && m_hasPendingMove) {
+        return;
+    }
+
+    const qint64 sinceLast = m_lastMoveSent.isValid() ? m_lastMoveSent.elapsed() : kMoveMinGapMs;
+    if (sinceLast >= kMoveMinGapMs) {
+        m_hasPendingMove = false;
+        m_moveFlushTimer.stop();
+        m_lastSentX = x;
+        m_lastSentY = y;
+        m_lastMoveSent.restart();
+        emit touchMove(x, y);
+    } else {
+        m_pendingX = x;
+        m_pendingY = y;
+        m_hasPendingMove = true;
+        m_moveFlushTimer.start(int(kMoveMinGapMs - sinceLast));
+    }
+    event->accept();
+}
+
+void DisplayCanvas::flushPendingMove() {
+    if (!m_touching || !m_hasPendingMove) {
+        return;
+    }
+    if (m_pendingX == m_lastSentX && m_pendingY == m_lastSentY) {
+        m_hasPendingMove = false;
+        return;
+    }
+    m_lastSentX = m_pendingX;
+    m_lastSentY = m_pendingY;
+    m_hasPendingMove = false;
+    m_lastMoveSent.restart();
+    emit touchMove(m_lastSentX, m_lastSentY);
+}
+
+void DisplayCanvas::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && m_touching) {
+        endTouch();
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+
+void DisplayCanvas::focusOutEvent(QFocusEvent* event) {
+    endTouch();
+    QWidget::focusOutEvent(event);
+}
+
+void DisplayCanvas::hideEvent(QHideEvent* event) {
+    endTouch();
+    QWidget::hideEvent(event);
+}
+
+void DisplayCanvas::endTouch() {
+    const bool wasTouching = m_touching;
+    m_touching = false;
+    m_hasPendingMove = false;
+    m_moveFlushTimer.stop();
+    if (mouseGrabber() == this) {
+        releaseMouse();
+    }
+    if (wasTouching) {
+        emit touchUp();
+    }
+}
