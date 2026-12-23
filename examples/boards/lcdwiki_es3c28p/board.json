@@ -4,7 +4,12 @@
     "touch": { "module": "ft6336g.wasm",
                "pins": { "SCL": 15, "SDA": 16, "INT": 17, "RST": 18 } },
     "codec": { "module": "es8311.wasm", "addr": 24,
-               "pins": { "SCL": 15, "SDA": 16, "DSDIN": 6, "ASDOUT": 8 } },
+               "pins": { "SCL": 15, "SDA": 16, "DSDIN": 8, "ASDOUT": 6 } },
     "led": { "module": "ws2812.wasm",
-             "pins": { "DIN": 42 } }
-} }
+             "pins": { "DIN": 42 } },
+    "battery": { "module": "battery.wasm",
+                 "pins": { "V": 9 } }
+  },
+  "devices": {
+    "sd": { "type": "sdcard", "image": "card.img", "slot": 1 }
+  } }

@@ -2,11 +2,14 @@
 
 An ESP32-S3 board file for the LCDWIKI 2.8inch IPS ESP32-S3 display module
 (ES3C28P): an ILI9341V 240 x 320 IPS screen on SPI, an FT6336G touch
-controller on I2C, an ES8311 audio codec on I2S and a WS2812B RGB LED on one
-wire. The screen and the touch panel are new virtual parts,
-[`examples/parts/ili9341`](../../parts/ili9341) and
-[`examples/parts/ft6336g`](../../parts/ft6336g); the codec and LED reuse
-`examples/parts/es8311` and `examples/parts/ws2812`.
+controller on I2C, an ES8311 audio codec on I2S, a WS2812B RGB LED on one
+wire, a microSD socket on SDIO and a battery sense divider on GPIO9. The
+screen, touch panel and battery are new virtual parts,
+[`examples/parts/ili9341`](../../parts/ili9341),
+[`examples/parts/ft6336g`](../../parts/ft6336g) and
+[`examples/parts/battery`](../../parts/battery); the codec and LED reuse
+`examples/parts/es8311` and `examples/parts/ws2812`. The microSD card is the
+emulator's built-in `sdcard` device.
 
 ## Pins
 
@@ -26,9 +29,19 @@ From the LCDWIKI schematic and the ESP32-S3 IO resource allocation table in
 | | INT | 17 |
 | | RST | 18 |
 | Codec (ES8311, addr 0x18) | SCL, SDA | 15, 16 |
-| | MCLK, BCLK, DOUT, LRCK, DIN | 4, 5, 6, 7, 8 |
+| | MCLK, BCLK, DOUT, LRCK, DIN | 4, 5, 8, 7, 6 |
 | Amplifier (FM8002E) | PA enable (SHUTDOWN, low = on) | 1 |
 | RGB LED (WS2812B) | DIN | 42 |
+| microSD (SDIO, slot 1) | CLK | 38 |
+| | CMD | 40 |
+| | D0 | 39 |
+| | D1 | 41 |
+| | D2 | 48 |
+| | D3 | 47 |
+| Battery sense | BAT_ADC (ADC1 channel 8) | 9 |
+
+GPIO8 is ESP data out to the codec (DSDIN). GPIO6 is ESP data in from the
+codec (ASDOUT), as in the LCDWIKI ESP-IDF and Arduino demos.
 
 The LCD reset shares the chip reset pin (CHIP_PU), so it is not wired to the
 display part.
@@ -38,12 +51,34 @@ enable pin as active high, while the ES3C28P's FM8002E pin 1 is SHUTDOWN,
 active low. Leaving `PA` out makes the part treat the amplifier as always on.
 The firmware still drives GPIO 1 low (enabled) for the real board.
 
+The microSD socket has no card-detect pin. `board.json` puts the card in
+`devices.sd` with `"slot": 1`. Its image is `card.img` in this folder; it is
+not in git and the fork `.gitignore` excludes it.
+
+The battery divider has two 200K resistors (R14 and R15), so GPIO9 sees half
+the battery voltage. The `battery` part holds that half voltage on the pad,
+and the firmware multiplies the reading by 2.
+
 ## Run it
 
-Build the four parts (`ili9341`, `ft6336g`, `es8311`, `ws2812`) and copy
-their `.wasm` files next to this `board.json`. Build the firmware in
+Build the five parts (`ili9341`, `ft6336g`, `es8311`, `ws2812`, `battery`)
+and copy their `.wasm` files next to this `board.json`. Build the firmware in
 `firmware/lcdwiki_es3c28p_demo` (its `README.md` says how) and copy its
-`lcdwiki_es3c28p_demo.bin` there too. Then run:
+`lcdwiki_es3c28p_demo.bin` there too.
+
+Make a FAT card image named `card.img`. From a PowerShell session with
+ESP-IDF loaded (`. C:\esp\v6.1.1\esp-idf\export.ps1`), run this in a
+temporary folder:
+
+```powershell
+mkdir card-root
+Set-Content -Path card-root\hello.txt -Value "hello from the ES3C28P card" -Encoding ascii
+python C:\esp\v6.1.1\esp-idf\components\fatfs\fatfsgen.py `
+    --long_name_support --partition_size 4194304 `
+    --output_file card.img card-root
+```
+
+Copy `card.img` next to `board.json`. Then run:
 
 ```sh
 esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin \
@@ -56,12 +91,14 @@ One command a line to the control channel, one answer a line:
 
 | Command | Answer |
 |---|---|
-| `part list` | `ok display touch codec led` |
+| `part list` | `ok display touch codec led battery` |
 | `part display render` | `ok HEX`: changed rows as RGBA, after the 8-byte header; `ok` alone when nothing changed |
 | `part display state` | `ok asleep=false backlight=true format=rgba-rows height=320 invert=true madctl=8 on=true width=240` |
 | `part touch state` | `ok in_reset=false touched=false` |
 | `part touch input tap:120,160` | `ok`: a finger down and up at x=120, y=160 |
 | `part touch input down:120,160`, `move:120,160`, `up` | `ok`: a finger held, moved, lifted |
+| `part battery state` | `ok adc_mv=1850 battery_mv=3700` at the default 3.7 V |
+| `part battery input set:voltage=3.6` | `ok`: sets the cell to 3.6 V; state becomes `adc_mv=1800 battery_mv=3600` |
 | `part clock` | `ok MS`: emulated time |
 
 The render header is four 16-bit little-endian values: first row, row count,
@@ -69,7 +106,8 @@ width (240), height (320). Each pixel is red, green, blue, alpha.
 
 ## Build the pieces yourself
 
-- Parts: `examples/parts/ili9341` and `examples/parts/ft6336g` say how; the
-  builds give `ili9341.wasm` and `ft6336g.wasm`.
+- Parts: `examples/parts/ili9341`, `examples/parts/ft6336g` and
+  `examples/parts/battery` say how; the builds give `ili9341.wasm`,
+  `ft6336g.wasm` and `battery.wasm`.
 - Firmware: `firmware/lcdwiki_es3c28p_demo` (ESP-IDF v6.1.1, ESP32-S3,
   C++26).

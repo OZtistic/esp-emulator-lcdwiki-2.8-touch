@@ -11,11 +11,19 @@ written in C++26 (the ESP-IDF default for chip targets).
 2. Sets up the FT6336G on I2C (address 0x38), pulses its reset pin and waits.
 3. Sets up the ES8311 codec on I2C (address 0x18), the I2S transmitter
    (16 kHz, 32-bit stereo slots) and the FM8002E enable pin (GPIO 1, low =
-   amplifier on). Plays a 440 Hz sine tone for 300 ms.
+   amplifier on). Plays a short melody of about 3.8 s.
 4. Drives the WS2812B LED on GPIO 42 through RMT: dim green.
-5. Polls the touch panel every 20 ms. A touch prints `TOUCH: x=.. y=..` and
+5. Mounts the microSD card's FAT filesystem on `/sdcard` over the SDMMC host
+   (slot 1, 4-bit: CLK 38, CMD 40, D0 39, D1 41, D2 48, D3 47). Prints the
+   card size and the files in the root folder. With no card it prints
+   `SD: no card (...)` and continues.
+6. Reads the battery sense on GPIO9 (ADC1 channel 8, 12 dB, curve-fitting
+   calibration), multiplies by the board divider 2 and prints
+   `BATTERY: adc_mv=.. battery_mv=..`. The main loop reads it again every
+   5 s and prints when the value changes.
+7. Polls the touch panel every 20 ms. A touch prints `TOUCH: x=.. y=..` and
    draws a marker at that pixel; releasing prints `TOUCH: released` and
-   redraws the test pattern.
+   redraws the test pattern. The touch report is read in one I2C transfer.
 
 ## Output
 
@@ -27,10 +35,19 @@ STAGE: audio ready
 STAGE: led ready
 STAGE: led set
 STAGE: tone done
+SD: mounted 4 MiB
+SD: file hello.txt
+STAGE: sd ready
+BATTERY: adc_mv=1850 battery_mv=3700
+STAGE: battery ready
 STAGE: ready
 TOUCH: x=120 y=160
 TOUCH: released
+BATTERY: adc_mv=1800 battery_mv=3600
 ```
+
+The last line appears after `part battery input set:voltage=3.6` on the
+control channel.
 
 ## Files
 
@@ -39,9 +56,11 @@ TOUCH: released
 | `main/board.hpp` | Pin map of the ES3C28P. |
 | `main/lcd.cpp` | SPI bus, panel IO, init list, test pattern, markers, frame flush. |
 | `main/touch.cpp` | FT6336G reset and touch report reads. |
-| `main/audio.cpp` | ES8311 setup, I2S tone. |
+| `main/audio.cpp` | ES8311 setup, I2S melody. |
 | `main/led.cpp` | WS2812B RMT encoder. |
-| `main/main.cpp` | Startup order and the touch loop. |
+| `main/storage.cpp` | microSD mount over SDMMC and root folder listing. |
+| `main/battery.cpp` | Battery sense ADC setup, calibration, divider scaling. |
+| `main/main.cpp` | Startup order, touch loop and battery reads. |
 | `sdkconfig.defaults` | 16 MB flash, 8 MB octal PSRAM, 240 MHz CPU, 1 kHz tick. |
 
 ## Build
@@ -58,8 +77,10 @@ runs `idf.py build` and `idf.py merge-bin -o merged_flash.bin`, then copies
 
 ## Run in the emulator
 
-Copy `lcdwiki_es3c28p_demo.bin`, `board.json` and the four part `.wasm` files
-into one folder, then:
+Copy `lcdwiki_es3c28p_demo.bin`, `board.json`, the five part `.wasm` files
+(`ili9341`, `ft6336g`, `es8311`, `ws2812`, `battery`) and a FAT card image
+`card.img` into one folder. The board README says how to make `card.img`.
+Then:
 
 ```sh
 esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin \
@@ -70,9 +91,13 @@ esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin \
 
 - Portrait orientation: MADCTL `0x08` makes the LCD 240 x 320, and the touch
   controller's native 240 x 320 coordinates are used 1:1.
-- The ES8311 register setup is minimal (reset, DAC unmute, 0 dB). The
-  emulator codec part needs only that; a real board may need the full ES8311
-  clock and analog setup from the vendor demo.
+- The ES8311 setup follows Espressif's `esp_codec_dev` driver: slave I2S,
+  MCLK 4.096 MHz (256 x 16 kHz), 32-bit I2S words and DAC playback at 0 dB.
+  The emulator codec part needs only the DAC mute and volume registers. The
+  other writes are harmless there.
 - The amplifier's enable pin is active low on the board. The emulator's
   `es8311` part reads its `PA` pin as active high, so `board.json` leaves it
   out.
+- The SDMMC driver prints `input line delay not supported, fallback to 0
+  delay` at 20 MHz. It is harmless.
+- `card.img` is not committed; the fork `.gitignore` excludes it.

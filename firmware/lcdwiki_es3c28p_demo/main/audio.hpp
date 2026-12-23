@@ -10,7 +10,7 @@ namespace audio {
 // Set up the ES8311 over I2C, the I2S transmitter and the amplifier enable.
 esp_err_t init(i2c_master_bus_handle_t bus);
 
-// Play a sine tone on the speaker for `ms` milliseconds.
-esp_err_t play_tone(uint32_t hz, uint32_t ms);
+// Play a short melody on the speaker (about 3.8 s).
+esp_err_t play_melody();
 
 }  // namespace audio

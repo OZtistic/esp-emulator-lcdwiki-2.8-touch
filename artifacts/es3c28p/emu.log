@@ -7,22 +7,26 @@
    ┗┳━┳━┳━┳┛    ESP32 series emulator · v1.6.0
     ╹ ╹ ╹ ╹     https://github.com/espressif/esp-emulator
 
-[INFO  cli::run] Loaded firmware: 357552 bytes
+[INFO  cli::run] Loaded firmware: 449792 bytes
 [INFO  machine] WiFi SoftAP: WPA2/WPA3 transition enabled (PWE Both) for SSID 'myssid'
-[INFO  cosim::parts] co-simulation: loaded part display in 81.900119ms
-[INFO  cosim::parts] co-simulation: loaded part touch in 100.702853ms
-[INFO  cosim::parts] co-simulation: loaded part codec in 180.585775ms
-[INFO  cosim::parts] co-simulation: loaded part led in 128.898598ms
+[INFO  cosim::parts] co-simulation: device sd: SD card ./card.img
+[INFO  cosim::parts] co-simulation: loaded part display in 75.4242ms
+[INFO  cosim::parts] co-simulation: loaded part touch in 95.850506ms
+[INFO  cosim::parts] co-simulation: loaded part codec in 170.253559ms
+[INFO  cosim::parts] co-simulation: loaded part led in 129.024203ms
+[INFO  cosim::parts] co-simulation: loaded part battery in 83.227216ms
 [INFO  cosim] consumer "display" attached (registered as "ili9341")
 [INFO  cosim::parts] co-simulation: part display (ili9341) attached: wired BL=GPIO45 CS=GPIO10 DC=GPIO46 MISO=GPIO13 MOSI=GPIO11 SCK=GPIO12; drives no pin; is the SPI device on chip select GPIO 10
 [INFO  cosim] consumer "touch" attached (registered as "ft6336g")
 [INFO  cosim::parts] co-simulation: part touch (ft6336g) attached: wired INT=GPIO17 RST=GPIO18 SCL=GPIO15 SDA=GPIO16; drives GPIO 17; answers I2C 0x38 on GPIO 15/16
 [INFO  cosim] consumer "codec" attached (registered as "es8311")
-[INFO  cosim::parts] co-simulation: part codec (es8311) attached: wired ASDOUT=GPIO8 DSDIN=GPIO6 SCL=GPIO15 SDA=GPIO16; drives no pin; answers I2C 0x18 on GPIO 15/16; is the audio device on I2S data-out GPIO 6 and data-in GPIO 8 (from the chip's end)
+[INFO  cosim::parts] co-simulation: part codec (es8311) attached: wired ASDOUT=GPIO6 DSDIN=GPIO8 SCL=GPIO15 SDA=GPIO16; drives no pin; answers I2C 0x18 on GPIO 15/16; is the audio device on I2S data-out GPIO 8 and data-in GPIO 6 (from the chip's end)
 [INFO  cosim] consumer "led" attached (registered as "ws2812")
 [INFO  cosim::parts] co-simulation: part led (ws2812) attached: wired DIN=GPIO42; drives no pin
+[INFO  cosim] consumer "battery" attached
+[INFO  cosim::parts] co-simulation: part battery (battery) attached: wired V=GPIO9; drives no pin; puts a voltage on GPIO 9
 [INFO  cosim] SPI transfers are answered by parts now
-[INFO  cli::run] co-simulation: board board.json: display, touch, codec, led
+[INFO  cli::run] co-simulation: board board.json: display, touch, codec, led, battery
 [INFO  cli::run] TAP auto-probe failed (TUNSETIFF failed for 'tap0': Operation not permitted (os error 1)); falling back to --net user
 [INFO  host::net_user] user-net: DNS forwarder upstream [10.255.255.254:53], restrict=false
 [INFO  host::net_user] user-net: backend ready (192.168.4.0/24 (gateway 192.168.4.1, firmware 192.168.4.2), 0 hostfwd rules)
@@ -56,56 +60,56 @@ I (4) boot: ## Label            Usage          Type ST Offset   Length
 I (4) boot:  0 nvs              WiFi data        01 02 00009000 00006000
 I (4) boot:  1 phy_init         RF data          01 01 0000f000 00001000
 I (4) boot:  2 factory          factory app      00 00 00010000 00100000
-I (4) esp_image: segment 0: paddr=00010020 vaddr=3c030020 size=10130h ( 65840) map
-I (9) esp_image: segment 1: paddr=00020158 vaddr=3fc95f00 size=03a08h ( 14856) load
-I (10) esp_image: segment 2: paddr=00023b68 vaddr=40374000 size=0c4b0h ( 50352) load
-I (15) esp_image: segment 3: paddr=00030020 vaddr=42000020 size=21ae4h (137956) map
-I (25) esp_image: segment 4: paddr=00051b0c vaddr=403804b0 size=05954h ( 22868) load
-I (27) esp_image: segment 5: paddr=00057468 vaddr=50000000 size=00024h (    36) load
-I (30) boot: Loaded app from partition at offset 0x10000
-I (31) octal_psram: vendor id    : 0x0d (AP)
-I (31) octal_psram: dev id       : 0x01 (generation 2)
-I (31) octal_psram: density      : 0x03 (64 Mbit)
-I (31) octal_psram: good-die     : 0x01 (Pass)
-I (31) octal_psram: Latency      : 0x00 (Variable)
-I (31) octal_psram: VCC          : 0x01 (3V)
-I (31) octal_psram: SRF          : 0x01 (Fast Refresh)
-I (31) octal_psram: BurstType    : 0x00 ( Wrap)
-I (31) octal_psram: BurstLen     : 0x00 (16 Byte)
-I (31) octal_psram: Readlatency  : 0x00 (6 cycles@Variable)
-I (32) octal_psram: DriveStrength: 0x00 (1/1)
-I (32) MSPI Timing: Enter psram timing tuning
+I (4) esp_image: segment 0: paddr=00010020 vaddr=3c040020 size=154ech ( 87276) map
+I (10) esp_image: segment 1: paddr=00025514 vaddr=3fc95f00 size=03aa8h ( 15016) load
+I (12) esp_image: segment 2: paddr=00028fc4 vaddr=40374000 size=07054h ( 28756) load
+I (15) esp_image: segment 3: paddr=00030020 vaddr=42000020 size=32e10h (208400) map
+I (29) esp_image: segment 4: paddr=00062e38 vaddr=4037b054 size=0ae74h ( 44660) load
+I (33) esp_image: segment 5: paddr=0006dcb4 vaddr=50000000 size=00024h (    36) load
+I (36) boot: Loaded app from partition at offset 0x10000
+I (37) octal_psram: vendor id    : 0x0d (AP)
+I (37) octal_psram: dev id       : 0x01 (generation 2)
+I (37) octal_psram: density      : 0x03 (64 Mbit)
+I (37) octal_psram: good-die     : 0x01 (Pass)
+I (37) octal_psram: Latency      : 0x00 (Variable)
+I (37) octal_psram: VCC          : 0x01 (3V)
+I (37) octal_psram: SRF          : 0x01 (Fast Refresh)
+I (38) octal_psram: BurstType    : 0x00 ( Wrap)
+I (38) octal_psram: BurstLen     : 0x00 (16 Byte)
+I (38) octal_psram: Readlatency  : 0x00 (6 cycles@Variable)
+I (38) octal_psram: DriveStrength: 0x00 (1/1)
+I (38) MSPI Timing: Enter psram timing tuning
 W MSPI Timing: tuning fail, best point is fallen back to index 5
-I (32) esp_psram: Found 8MB PSRAM device
-I (32) esp_psram: Speed: 80MHz
-I (32) cpu_start: Multicore app
-I (121) esp_psram: SPI SRAM memory test OK
-I (129) cpu_start: GPIO 44 and 43 are used as console UART I/O pins
-I (129) cpu_start: Pro cpu start user code
-I (129) cpu_start: cpu freq: 240000000 Hz
-I (129) app_init: Application information:
-I (129) app_init: Project name:     lcdwiki_es3c28p_demo
-I (129) app_init: App version:      4e3f2e0
-I (129) app_init: Compile time:     Dec 23 2026 13:52:21
-I (129) app_init: ELF file SHA256:  ac2eae81a...
-I (129) app_init: ESP-IDF:          v6.1.1
-I (129) efuse_init: Min chip rev:     v0.0
-I (129) efuse_init: Max chip rev:     v0.99 
-I (129) efuse_init: Chip rev:         v0.0
-I (130) heap_init: Initializing. RAM available for dynamic allocation:
-I (130) heap_init: At 3FCC04E0 len 00029230 (164 KiB): RAM
-I (130) heap_init: At 3FCE9710 len 00005724 (21 KiB): RAM
-I (130) heap_init: At 3FCF0000 len 00008000 (32 KiB): DRAM
-I (130) heap_init: At 600FE000 len 00001FE8 (7 KiB): RTCRAM
-I (130) esp_psram: Adding pool of 8192K of PSRAM memory to heap allocator
-I (130) spi_flash: detected chip: gd
-I (130) spi_flash: flash io: dio
-I (130) sleep_gpio: Configure to isolate all GPIO pins in sleep state
-I (130) sleep_gpio: Enable automatic switching of GPIO sleep configuration
-I (130) main_task: Started on CPU0
-I (130) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
-I (130) main_task: Calling app_main()
+I (38) esp_psram: Found 8MB PSRAM device
+I (38) esp_psram: Speed: 80MHz
+I (39) cpu_start: Multicore app
+I (127) esp_psram: SPI SRAM memory test OK
+I (135) cpu_start: GPIO 44 and 43 are used as console UART I/O pins
+I (135) cpu_start: Pro cpu start user code
+I (135) cpu_start: cpu freq: 240000000 Hz
+I (135) app_init: Application information:
+I (135) app_init: Project name:     lcdwiki_es3c28p_demo
+I (136) app_init: App version:      9e077db-dirty
+I (136) app_init: Compile time:     Dec 23 2026 15:03:53
+I (136) app_init: ELF file SHA256:  05f91ea53...
+I (136) app_init: ESP-IDF:          v6.1.1
+I (136) efuse_init: Min chip rev:     v0.0
+I (136) efuse_init: Max chip rev:     v0.99 
+I (136) efuse_init: Chip rev:         v0.0
+I (136) heap_init: Initializing. RAM available for dynamic allocation:
+I (136) heap_init: At 3FCC06A0 len 00029070 (164 KiB): RAM
+I (136) heap_init: At 3FCE9710 len 00005724 (21 KiB): RAM
+I (136) heap_init: At 3FCF0000 len 00008000 (32 KiB): DRAM
+I (136) heap_init: At 600FE000 len 00001FE8 (7 KiB): RTCRAM
+I (136) esp_psram: Adding pool of 8192K of PSRAM memory to heap allocator
+I (136) spi_flash: detected chip: gd
+I (136) spi_flash: flash io: dio
+I (136) sleep_gpio: Configure to isolate all GPIO pins in sleep state
+I (136) sleep_gpio: Enable automatic switching of GPIO sleep configuration
+I (137) main_task: Started on CPU0
+I (137) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
 [INFO  cosim] I2C port 0 is answered by parts now
+I (137) main_task: Calling app_main()
 STAGE: boot
 STAGE: display ready
 STAGE: touch ready
@@ -113,17 +117,26 @@ STAGE: audio ready
 STAGE: led ready
 STAGE: led set
 STAGE: tone done
+I (4545) SD_HOST: src_freq_hz: 160000000
+W (4565) SD_HOST: input line delay not supported, fallback to 0 delay
+W (4565) SD_HOST: input line delay not supported, fallback to 0 delay
+SD: mounted 4 MiB
+SD: file hello.txt
+STAGE: sd ready
+BATTERY: adc_mv=1850 battery_mv=3700
+STAGE: battery ready
 STAGE: ready
 [WARN  cosim] waveform on GPIO 17 from touch started 502125 ns after its stamp, every width kept (1 so far)
 TOUCH: x=120 y=160
-[WARN  cosim] waveform on GPIO 17 from touch started 1062 ns after its stamp, every width kept (2 so far)
-[WARN  cosim] waveform on GPIO 17 from touch started 1062 ns after its stamp, every width kept (4 so far)
-[WARN  cosim] waveform on GPIO 17 from touch started 1062 ns after its stamp, every width kept (8 so far)
-[WARN  cosim] waveform on GPIO 17 from touch started 1062 ns after its stamp, every width kept (16 so far)
-[WARN  cosim] waveform on GPIO 17 from touch started 1062 ns after its stamp, every width kept (32 so far)
+[WARN  cosim] waveform on GPIO 17 from touch started 1063 ns after its stamp, every width kept (2 so far)
+[WARN  cosim] waveform on GPIO 17 from touch started 1063 ns after its stamp, every width kept (4 so far)
+[WARN  cosim] waveform on GPIO 17 from touch started 1063 ns after its stamp, every width kept (8 so far)
+[WARN  cosim] waveform on GPIO 17 from touch started 1063 ns after its stamp, every width kept (16 so far)
+[WARN  cosim] waveform on GPIO 17 from touch started 1063 ns after its stamp, every width kept (32 so far)
 TOUCH: released
-[INFO  cli::run] Timeout reached after 14.000049675s
-[INFO  cosim::part_sound] --part-wav codec: 422400 bytes at 16000 Hz to 'tone.wav'
-[INFO  cosim::parts] co-simulation: 4 part(s), 98.030442ms inside them
+BATTERY: adc_mv=1800 battery_mv=3600
+[INFO  cli::run] Timeout reached after 20.000017902s
+[INFO  cosim::part_sound] --part-wav codec: 615360 bytes at 16000 Hz to 'tone.wav'
+[INFO  cosim::parts] co-simulation: 5 part(s), 145.30458ms inside them
 [INFO  cosim::parts] co-simulation: a timed event landed at most 502 µs after its time
-[WARN  cosim::parts] co-simulation: codec is the audio device on I2S data-in GPIO 8 (from the chip's end), but the firmware never put an I2S unit's data-in on it, so nothing it sent was received (the firmware's I2S data pads: I2S0 out on GPIO 6, in on GPIO none)
+[WARN  cosim::parts] co-simulation: codec is the audio device on I2S data-in GPIO 6 (from the chip's end), but the firmware never put an I2S unit's data-in on it, so nothing it sent was received (the firmware's I2S data pads: I2S0 out on GPIO 8, in on GPIO none)

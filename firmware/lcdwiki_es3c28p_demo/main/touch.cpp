@@ -11,7 +11,6 @@ namespace touch {
 namespace {
 
 constexpr uint8_t kRegTdStatus = 0x02;
-constexpr uint8_t kRegP1XHigh = 0x03;
 
 i2c_master_dev_handle_t s_dev = nullptr;
 
@@ -45,19 +44,17 @@ esp_err_t read(bool &touched, uint16_t &x, uint16_t &y)
     x = 0;
     y = 0;
 
-    uint8_t count = 0;
+    // Read TD_STATUS, P1_XH, P1_XL, P1_YH and P1_YL in one transfer, so a
+    // finger that lifts between two reads cannot give a count with an empty
+    // point (0, 0).
+    uint8_t report[5] = {};
     uint8_t reg = kRegTdStatus;
-    esp_err_t err = i2c_master_transmit_receive(s_dev, &reg, 1, &count, 1, 100);
+    esp_err_t err = i2c_master_transmit_receive(s_dev, &reg, 1, report, sizeof(report), 100);
     if (err != ESP_OK) return err;
-    if ((count & 0x0F) == 0) return ESP_OK;
+    if ((report[0] & 0x0F) == 0) return ESP_OK;
 
-    uint8_t data[4] = {};
-    reg = kRegP1XHigh;
-    err = i2c_master_transmit_receive(s_dev, &reg, 1, data, sizeof(data), 100);
-    if (err != ESP_OK) return err;
-
-    uint16_t tx = static_cast<uint16_t>((data[0] & 0x0F) << 8 | data[1]);
-    uint16_t ty = static_cast<uint16_t>((data[2] & 0x0F) << 8 | data[3]);
+    uint16_t tx = static_cast<uint16_t>((report[1] & 0x0F) << 8 | report[2]);
+    uint16_t ty = static_cast<uint16_t>((report[3] & 0x0F) << 8 | report[4]);
     if (tx >= 240) tx = 239;
     if (ty >= 320) ty = 319;
     x = tx;
