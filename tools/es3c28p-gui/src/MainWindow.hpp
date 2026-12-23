@@ -17,7 +17,9 @@ class QPlainTextEdit;
 class QThread;
 class QTimer;
 
+class BatteryDock;
 class DisplayCanvas;
+class SdCardDock;
 class EmuControlClient;
 class EmuProcess;
 class EmuUartClient;
@@ -46,7 +48,9 @@ private slots:
     void onControlError(const QString& text);
     void onControlStalled(const QString& reason);
     void onControlReply();
+    void onControlCommandReply(const QString& command, const QString& reply);
     void onFirstPaintTimed(double ms);
+    void onBatteryVoltageRequested(int mv);
     void onStateTimeout();
     void onFrameUpdate(const FrameUpdate& update);
     void onFrameTiming(double ms, double decodeMs, int firstRow, int rowCount);
@@ -75,6 +79,7 @@ private:
     void clearRunState();
     void setState(SessionState state);
     void maybeFinishClose();
+    void requestBatteryState();
     bool processRunning() const;
     bool checkEspEmu(const QString& distro);
 
@@ -90,6 +95,8 @@ private:
     QPlainTextEdit* m_log = nullptr;
     QDockWidget* m_logDock = nullptr;
     QCheckBox* m_pauseBox = nullptr;
+    BatteryDock* m_batteryDock = nullptr;
+    SdCardDock* m_sdDock = nullptr;
 
     QAction* m_startAction = nullptr;
     QAction* m_stopAction = nullptr;
@@ -108,6 +115,7 @@ private:
     QLabel* m_pingLabel = nullptr;
     QLabel* m_frameLabel = nullptr;
     QTimer* m_startTimer = nullptr;
+    QTimer* m_batteryPollTimer = nullptr;
 
     SessionState m_state = SessionState::Stopped;
     bool m_controlConnected = false;

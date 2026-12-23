@@ -34,6 +34,7 @@ signals:
     void pingMeasured(double ms);
     void stalled(const QString& reason);
     void replyReceived();
+    void commandReply(const QString& command, const QString& reply);
 
 private slots:
     void onConnected();

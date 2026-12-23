@@ -309,6 +309,7 @@ void EmuControlClient::handleLine(const QByteArray& line) {
         return;
     }
 
+    emit commandReply(pending.label, QString::fromUtf8(line));
     if (line.startsWith("err")) {
         emit errorText(tr("Control command failed (%1): %2")
                            .arg(pending.label, QString::fromUtf8(line.left(160))));

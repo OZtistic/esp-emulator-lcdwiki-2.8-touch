@@ -1,7 +1,9 @@
 #include <QByteArray>
 #include <QColor>
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QHostAddress>
 #include <QImage>
 #include <QObject>
@@ -10,13 +12,17 @@
 #include <QStringList>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 
 #include <cstdio>
 
+#include "BatteryState.hpp"
 #include "EmuControlClient.hpp"
 #include "EmuProcessCommand.hpp"
 #include "FrameStore.hpp"
 #include "RenderPoll.hpp"
+#include "RunFiles.hpp"
+#include "SdCardState.hpp"
 
 namespace {
 
@@ -159,6 +165,149 @@ void pumpEvents(int ms) {
     }
 }
 
+void testBatteryStateParsing() {
+    BatteryReading reading;
+    CHECK(parseBatteryState(QStringLiteral("ok adc_mv=1850 battery_mv=3700"), &reading));
+    CHECK(reading.adcMv == 1850);
+    CHECK(reading.batteryMv == 3700);
+
+    reading = {};
+    CHECK(parseBatteryState(QStringLiteral("ok battery_mv=3900 adc_mv=1950"), &reading));
+    CHECK(reading.adcMv == 1950);
+    CHECK(reading.batteryMv == 3900);
+
+    reading = {};
+    CHECK(parseBatteryState(QStringLiteral("ok  adc_mv=1850   battery_mv=3700"), &reading));
+    CHECK(reading.adcMv == 1850);
+    CHECK(reading.batteryMv == 3700);
+
+    CHECK(!parseBatteryState(QStringLiteral("err no battery"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("okay adc_mv=1850 battery_mv=3700"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok adc_mv=1850"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok battery_mv=3700"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok adc_mv= battery_mv=3700"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok adc_mv=0 battery_mv=3700"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok adc_mv=-1850 battery_mv=3700"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok adc_mv=1850x battery_mv=3700"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok xadc_mv=1850 battery_mv=3700"), &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok my_battery_mv=3700 adc_mv=1850"), &reading));
+}
+
+void testSdCardStateParsing() {
+    SdCardState state;
+    CHECK(state.mount == SdCardState::Mount::Unknown);
+    CHECK(state.sizeMiB == 0);
+    CHECK(state.files.isEmpty());
+    CHECK(!applySdCardLine(QStringLiteral("STAGE: sd ready"), &state));
+    CHECK(!applySdCardLine(QStringLiteral("SD: file orphan.txt"), &state));
+
+    CHECK(applySdCardLine(QStringLiteral("SD: mounted 4 MiB"), &state));
+    CHECK(state.mount == SdCardState::Mount::Mounted);
+    CHECK(state.sizeMiB == 4);
+    CHECK(state.files.isEmpty());
+    CHECK(state.note.isEmpty());
+
+    CHECK(applySdCardLine(QStringLiteral("SD: file hello.txt"), &state));
+    CHECK(applySdCardLine(QStringLiteral("SD: file notes.txt"), &state));
+    CHECK(applySdCardLine(QStringLiteral("SD: file hello.txt"), &state));
+    CHECK(state.files.size() == 2);
+    CHECK(state.files.value(0) == QStringLiteral("hello.txt"));
+    CHECK(state.files.value(1) == QStringLiteral("notes.txt"));
+
+    // A second mount line replaces the previous card contents.
+    CHECK(applySdCardLine(QStringLiteral("SD: mounted 16 MiB"), &state));
+    CHECK(state.mount == SdCardState::Mount::Mounted);
+    CHECK(state.sizeMiB == 16);
+    CHECK(state.files.isEmpty());
+
+    CHECK(applySdCardLine(QStringLiteral("SD: no card (ESP_FAIL)"), &state));
+    CHECK(state.mount == SdCardState::Mount::NoCard);
+    CHECK(state.sizeMiB == 0);
+    CHECK(state.files.isEmpty());
+    CHECK(state.note == QStringLiteral("no card (ESP_FAIL)"));
+
+    CHECK(!applySdCardLine(QStringLiteral("SD: mounted nope MiB"), &state));
+    CHECK(!applySdCardLine(QStringLiteral("SD: mounted 4 GiB"), &state));
+    CHECK(!applySdCardLine(QStringLiteral("SD: mounted 4"), &state));
+    CHECK(!applySdCardLine(QStringLiteral("SD: mounted -4 MiB"), &state));
+    CHECK(!applySdCardLine(QStringLiteral("SD: mounted 4 MiB extra"), &state));
+    CHECK(!applySdCardLine(QStringLiteral("SD: unknown"), &state));
+    CHECK(state.mount == SdCardState::Mount::NoCard);
+
+    CHECK(applySdCardLine(QStringLiteral("SD: mounted   8   MiB"), &state));
+    CHECK(state.mount == SdCardState::Mount::Mounted);
+    CHECK(state.sizeMiB == 8);
+    CHECK(applySdCardLine(QStringLiteral("SD: could not list /sdcard"), &state));
+    CHECK(state.mount == SdCardState::Mount::Mounted);
+    CHECK(state.note == QStringLiteral("could not list /sdcard"));
+}
+
+void testSetupRunFiles() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    if (!temp.isValid()) {
+        return;
+    }
+
+    QList<SetupFile> files = setupRunFiles(temp.path(), QString());
+    CHECK(files.size() == 8);
+    CHECK(files.value(0).name == QStringLiteral("board.json"));
+    CHECK(files.value(1).name == QStringLiteral("lcdwiki_es3c28p_demo.bin"));
+    CHECK(files.value(2).name == QStringLiteral("ili9341.wasm"));
+    CHECK(files.value(3).name == QStringLiteral("ft6336g.wasm"));
+    CHECK(files.value(4).name == QStringLiteral("es8311.wasm"));
+    CHECK(files.value(5).name == QStringLiteral("ws2812.wasm"));
+    CHECK(files.value(6).name == QStringLiteral("battery.wasm"));
+    CHECK(files.value(7).name == QStringLiteral("card.img"));
+    CHECK(files.value(7).isCard);
+    CHECK(!files.value(7).required);
+    CHECK(files.value(7).path.contains(QStringLiteral("lcdwiki_es3c28p")));
+    for (const SetupFile& file : files) {
+        CHECK(!file.exists);
+    }
+
+    const auto createFile = [](const QString& path) {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        file.write("x");
+        file.close();
+        return true;
+    };
+    for (int i = 0; i < 7; ++i) {
+        CHECK(createFile(files.value(i).path));
+    }
+    files = setupRunFiles(temp.path(), QString());
+    for (int i = 0; i < 7; ++i) {
+        CHECK(files.value(i).exists);
+        CHECK(files.value(i).required);
+    }
+    CHECK(!files.value(7).exists);
+
+    CHECK(createFile(files.value(7).path));
+    files = setupRunFiles(temp.path(), QString());
+    CHECK(files.value(7).exists);
+    CHECK(!files.value(7).required);
+
+    const QString customCard = temp.filePath(QStringLiteral("custom.img"));
+    CHECK(createFile(customCard));
+    files = setupRunFiles(temp.path(), customCard);
+    CHECK(files.size() == 8);
+    CHECK(files.value(7).path == customCard);
+    CHECK(files.value(7).exists);
+    CHECK(files.value(7).required);
+    CHECK(files.value(7).isCard);
+
+    const QString missingCard = temp.filePath(QStringLiteral("missing.img"));
+    files = setupRunFiles(temp.path(), missingCard);
+    CHECK(files.value(7).path == missingCard);
+    CHECK(!files.value(7).exists);
+    CHECK(files.value(7).required);
+}
+
 void testPingPriority() {
     QTcpServer server;
     CHECK(server.listen(QHostAddress::LocalHost, 0));
@@ -189,10 +338,15 @@ void testPingPriority() {
     int frameUpdates = 0;
     double lastPingMs = -1.0;
     QStringList errors;
+    QStringList commandReplies;
     QObject::connect(&client, &EmuControlClient::pingMeasured, [&](double ms) {
         ++pingCount;
         lastPingMs = ms;
     });
+    QObject::connect(&client, &EmuControlClient::commandReply,
+                     [&](const QString& command, const QString& reply) {
+                         commandReplies.append(command + QLatin1Char('=') + reply);
+                     });
     QObject::connect(&client, &EmuControlClient::frameUpdate,
                      [&](const FrameUpdate&) { ++frameUpdates; });
     QObject::connect(&client, &EmuControlClient::errorText,
@@ -265,6 +419,9 @@ void testPingPriority() {
     CHECK(lastPingMs >= 0.0);
     CHECK(frameUpdates == 1);
     CHECK(errors.isEmpty());
+    CHECK(commandReplies.size() == 2);
+    CHECK(commandReplies.value(0) == QStringLiteral("redraw=ok"));
+    CHECK(commandReplies.value(1) == QStringLiteral("reset=ok"));
 
     client.disconnectFromHost();
     pumpEvents(20);
@@ -306,6 +463,9 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     testFramebufferParsing();
     testAdaptivePolling();
+    testBatteryStateParsing();
+    testSdCardStateParsing();
+    testSetupRunFiles();
     testPingPriority();
     testProcessCommands();
     if (g_failures != 0) {

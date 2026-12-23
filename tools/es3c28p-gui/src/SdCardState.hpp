@@ -1,0 +1,67 @@
+#pragma once
+
+#include <QString>
+#include <QStringList>
+
+struct SdCardState {
+    enum class Mount { Unknown, Mounted, NoCard };
+
+    Mount mount = Mount::Unknown;
+    int sizeMiB = 0;
+    QStringList files;
+    QString note;
+};
+
+// Apply one firmware UART line from the demo's storage.cpp output.
+inline bool applySdCardLine(const QString& line, SdCardState* state) {
+    if (!state) {
+        return false;
+    }
+    const QStringList tokens = line.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (tokens.size() < 2 || tokens.first() != QStringLiteral("SD:")) {
+        return false;
+    }
+
+    if (tokens.at(1) == QStringLiteral("mounted")) {
+        if (tokens.size() != 4 || tokens.at(3) != QStringLiteral("MiB")) {
+            return false;
+        }
+        bool ok = false;
+        const int mib = tokens.at(2).toInt(&ok);
+        if (!ok || mib < 0) {
+            return false;
+        }
+        state->mount = SdCardState::Mount::Mounted;
+        state->sizeMiB = mib;
+        state->files.clear();
+        state->note.clear();
+        return true;
+    }
+    if (tokens.at(1) == QStringLiteral("no") && tokens.size() >= 3 &&
+        tokens.at(2) == QStringLiteral("card")) {
+        state->mount = SdCardState::Mount::NoCard;
+        state->sizeMiB = 0;
+        state->files.clear();
+        state->note = line.mid(4).trimmed();
+        return true;
+    }
+    if (tokens.at(1) == QStringLiteral("file") && tokens.size() >= 3) {
+        if (state->mount != SdCardState::Mount::Mounted) {
+            return false;
+        }
+        const QString name = line.mid(9).trimmed();
+        if (name.isEmpty()) {
+            return false;
+        }
+        if (!state->files.contains(name)) {
+            state->files.append(name);
+        }
+        return true;
+    }
+    if (tokens.at(1) == QStringLiteral("could") && tokens.size() >= 4 &&
+        tokens.at(2) == QStringLiteral("not") && tokens.at(3) == QStringLiteral("list")) {
+        state->note = line.mid(4).trimmed();
+        return true;
+    }
+    return false;
+}

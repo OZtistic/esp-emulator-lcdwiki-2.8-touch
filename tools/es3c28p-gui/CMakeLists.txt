@@ -12,6 +12,12 @@ qt_add_executable(es3c28p-gui
     src/main.cpp
     src/MainWindow.hpp
     src/MainWindow.cpp
+    src/BatteryDock.hpp
+    src/BatteryDock.cpp
+    src/BatteryState.hpp
+    src/SdCardDock.hpp
+    src/SdCardDock.cpp
+    src/SdCardState.hpp
     src/DisplayCanvas.hpp
     src/DisplayCanvas.cpp
     src/EmuControlClient.hpp
@@ -25,6 +31,7 @@ qt_add_executable(es3c28p-gui
     src/FrameStore.hpp
     src/FrameStore.cpp
     src/RenderPoll.hpp
+    src/RunFiles.hpp
     src/Settings.hpp
     src/Settings.cpp
 )

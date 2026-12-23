@@ -8,6 +8,7 @@ struct Settings {
     quint16 controlPort = 5556;
     QString wslDistro = QStringLiteral("Debian");
     QString runFolder = QStringLiteral("/home/agent/esp-emu-run/es3c28p");
+    QString cardImage;
 
     void load();
     void save() const;

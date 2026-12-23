@@ -9,6 +9,7 @@ void Settings::load() {
     controlPort = quint16(store.value(QStringLiteral("connection/controlPort"), controlPort).toUInt());
     wslDistro = store.value(QStringLiteral("emulator/wslDistro"), wslDistro).toString();
     runFolder = store.value(QStringLiteral("emulator/runFolder"), runFolder).toString();
+    cardImage = store.value(QStringLiteral("emulator/cardImage"), cardImage).toString();
 }
 
 void Settings::save() const {
@@ -18,4 +19,5 @@ void Settings::save() const {
     store.setValue(QStringLiteral("connection/controlPort"), controlPort);
     store.setValue(QStringLiteral("emulator/wslDistro"), wslDistro);
     store.setValue(QStringLiteral("emulator/runFolder"), runFolder);
+    store.setValue(QStringLiteral("emulator/cardImage"), cardImage);
 }

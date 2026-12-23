@@ -1,12 +1,12 @@
-# ES3C28P desktop wrapper (M1 core)
+# ES3C28P desktop wrapper (M1 core, battery dock, SD card dock)
 
 A Qt 6 Windows app that shows the emulated ES3C28P LCD from the WSL
 emulator. It turns mouse input into touch, shows the firmware UART log,
 and controls the emulator process, chip reset, EN (chip reset pin), and
 run folder setup.
 
-This is milestone M0 and M1 only. Peripheral panels (battery, SD card, LED,
-audio, Wi-Fi, BT) come in M2.
+This is milestone M0 and M1, plus the battery and SD card docks from M2.
+Other peripheral panels (LED, audio, Wi-Fi, BT) come later in M2.
 
 ## Requirements
 
@@ -49,11 +49,17 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 - render reply parsing (direct hex decode to RGBX8888) and changed-row
   framebuffer copy;
 - adaptive render polling state (25 ms idle, 5 ms bursts of 40 polls);
+- battery state reply parsing (`adc_mv`, `battery_mv`, field order, bad
+  replies);
+- SD card UART line parsing (`SD: mounted`, `SD: file`, `SD: no card`, card
+  replacement, malformed lines);
+- Setup run file checklist (required files, default and selected `card.img`,
+  missing states);
 - ping-priority flow over loopback with a fake control server: `part display
   input redraw` and the first render on connect, first ping after the first
   render reply, ping at an empty queue, deferred next render while the ping
-  is in flight, queue drain with other commands, and the render poll resumes
-  after the ping reply;
+  is in flight, queue drain with other commands, command reply routing, and
+  the render poll resumes after the ping reply;
 - WSL process commands (pid tag, start script with the esp-emu check, stop
   script, arguments).
 
@@ -79,13 +85,22 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   and two TCP ports. Use this when you started `esp-emu` yourself with
   `--uart-tcp` and `--control-tcp`. If this app has a local emulator running,
   Attach stops it in the background and then connects to the attached one.
-- **Setup...**: edits the WSL distro and run folder. **Check esp-emu** runs
-  `wsl.exe -d <distro> -- bash -lc "command -v esp-emu"` and shows the
-  result. **Copy run files** copies `board.json`, the firmware `.bin`, the
-  five part `.wasm` files, and `card.img` when it exists, from the repo to
-  the run folder. It walks up from the exe location until it finds the repo
-  root (the folder with `examples/boards/lcdwiki_es3c28p/board.json`). A cold
-  WSL start can take about 6 s, so these checks wait up to 15 to 20 s.
+- **Setup...**: edits the WSL distro, run folder, and card image. **Browse...**
+  picks a `.img` file for the SD card; an empty Card image field uses
+  `examples/boards/lcdwiki_es3c28p/card.img` in the repo. The **Run file
+  sources** list shows each required run file and `card.img` as found or
+  missing before any copy. Hover a row to see its path. A missing selected
+  card image is an error; a missing repo default card image is optional.
+  **Check esp-emu** runs `wsl.exe -d <distro> -- bash -lc "command -v
+  esp-emu"` and shows the result. **Copy run files** copies `board.json`,
+  the firmware `.bin`, the five part `.wasm` files, and copies the selected
+  card image (or the repo default when present) to the run folder as
+  `card.img`. It then checks that every copied file exists in the run folder.
+  **Copy and check** does the copy and those file checks, then runs the
+  `esp-emu` check, in one click. It walks up from the exe location until it
+  finds the repo root (the folder with
+  `examples/boards/lcdwiki_es3c28p/board.json`). A cold WSL start can take
+  about 6 s, so copy and check actions wait up to 20 s plus 15 s.
 - **Window close**: if the local emulator is running or stopping, the window
   ignores the close request, starts or waits for the background stop, and
   closes itself when the stop finishes. The window stays responsive while
@@ -99,6 +114,20 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 - **Mouse on the canvas**: left press sends
   `part touch input down:X,Y`, drag sends `move:X,Y`, and release sends
   `up`. Coordinates are the native 240 x 320 panel pixels.
+- **Battery dock**: the voltage slider covers 3.00 to 4.20 V (10 mV steps)
+  and sends `part battery input set:voltage=<volts>` 120 ms after the last
+  change. The app polls `part battery state` every 500 ms and shows live
+  battery and ADC mV. Recent samples shows up to 6 changed readings with
+  the time (battery / ADC mV); the newest is on top. The slider is disabled
+  until the control channel connects. Start and Attach set the slider back
+  to 3.70 V. Stop or a control disconnect clears the readback and samples
+  and disables the slider.
+- **SD card dock**: shows `Mounted: yes` or `Mounted: no`, the card size in
+  MiB, and the root file names. It reads the firmware UART lines `SD:
+  mounted <n> MiB`, `SD: file <name>`, `SD: no card (...)`, and `SD: could
+  not list ...`. Start and Attach reset it to `-`. Stop or a UART disconnect
+  resets it too. On Attach to an emulator that already booted, the dock stays
+  at `-` until a Reset prints the SD lines again.
 - **UART log dock**: shows lines from UART0. Gray `[gui]` lines are app
   messages (connection state, reset, EN, first frame, first ping, touch
   latency). `[emu]` lines are emulator stderr. The dock can be dragged out
@@ -184,12 +213,12 @@ at a time; the app holds that client while connected.
 
 ## Settings
 
-Host, UART port, control port, WSL distro, and run folder are saved with
-`QSettings` (organization `OZtistic`, app `es3c28p-gui`). Only the attach
-dialog edits the ports now. Window layout is saved in M2.
+Host, UART port, control port, WSL distro, run folder, and card image path
+are saved with `QSettings` (organization `OZtistic`, app `es3c28p-gui`).
+Only the attach dialog edits the ports now. Window layout is saved in M2.
 
 ## Not in M1
 
-- Battery, SD card, LED, audio, microphone, Wi-Fi, and BT panels.
+- LED, audio, microphone, Wi-Fi, and BT panels.
 - Live audio playback.
 - Flashing the real board.

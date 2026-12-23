@@ -1,5 +1,6 @@
 #include "MainWindow.hpp"
 
+#include <QAbstractItemView>
 #include <QAction>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -17,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
+#include <QListWidget>
 #include <QMetaObject>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -30,6 +32,10 @@
 #include <QToolBar>
 #include <QVBoxLayout>
 
+#include "BatteryDock.hpp"
+#include "BatteryState.hpp"
+#include "RunFiles.hpp"
+#include "SdCardDock.hpp"
 #include "DisplayCanvas.hpp"
 #include "EmuControlClient.hpp"
 #include "EmuProcess.hpp"
@@ -68,6 +74,9 @@ MainWindow::MainWindow(QWidget* parent)
     m_startTimer = new QTimer(this);
     m_startTimer->setSingleShot(true);
     connect(m_startTimer, &QTimer::timeout, this, &MainWindow::onStateTimeout);
+    m_batteryPollTimer = new QTimer(this);
+    m_batteryPollTimer->setInterval(500);
+    connect(m_batteryPollTimer, &QTimer::timeout, this, &MainWindow::requestBatteryState);
     connect(m_process, &EmuProcess::runningChanged, this, &MainWindow::onEmuRunning);
     connect(m_process, &EmuProcess::stoppingChanged, this, &MainWindow::onEmuStopping);
     connect(m_process, &EmuProcess::outputLine, this, &MainWindow::onEmuOutput);
@@ -176,6 +185,15 @@ void MainWindow::setupUi() {
     m_logDock->setWidget(logPanel);
     addDockWidget(Qt::BottomDockWidgetArea, m_logDock);
 
+    m_batteryDock = new BatteryDock(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_batteryDock);
+    m_sdDock = new SdCardDock(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_sdDock);
+    splitDockWidget(m_batteryDock, m_sdDock, Qt::Vertical);
+    resizeDocks({m_batteryDock, m_sdDock}, {230, 230}, Qt::Horizontal);
+    connect(m_batteryDock, &BatteryDock::voltageRequested, this,
+            &MainWindow::onBatteryVoltageRequested);
+
     m_connLabel = new QLabel(tr("Stopped"), this);
     m_connLabel->setMinimumWidth(180);
     m_stageLabel = new QLabel(tr("Stage: -"), this);
@@ -227,6 +245,7 @@ void MainWindow::setupWorkers() {
     connect(m_control, &EmuControlClient::errorText, this, &MainWindow::onControlError);
     connect(m_control, &EmuControlClient::stalled, this, &MainWindow::onControlStalled);
     connect(m_control, &EmuControlClient::replyReceived, this, &MainWindow::onControlReply);
+    connect(m_control, &EmuControlClient::commandReply, this, &MainWindow::onControlCommandReply);
     connect(m_control, &EmuControlClient::frameUpdate, this, &MainWindow::onFrameUpdate);
     connect(m_control, &EmuControlClient::frameTiming, this, &MainWindow::onFrameTiming);
     connect(m_control, &EmuControlClient::pingMeasured, this, &MainWindow::onPingMeasured);
@@ -367,6 +386,15 @@ void MainWindow::clearRunState() {
     m_touchLatencyLabel->setText(tr("Touch->log: -"));
     m_pingLabel->setText(tr("Ping: -"));
     m_frameLabel->setText(tr("Frame: -"));
+    if (m_batteryPollTimer) {
+        m_batteryPollTimer->stop();
+    }
+    if (m_batteryDock) {
+        m_batteryDock->reset();
+    }
+    if (m_sdDock) {
+        m_sdDock->reset();
+    }
     m_touchPending = false;
     m_pingLogged = false;
     m_paintLogged = false;
@@ -446,20 +474,45 @@ void MainWindow::onAttachClicked() {
 void MainWindow::onSetupClicked() {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Emulator setup"));
-    dialog.resize(460, 260);
+    dialog.resize(660, 560);
     QFormLayout* layout = new QFormLayout(&dialog);
     QLineEdit* distroEdit = new QLineEdit(m_settings.wslDistro, &dialog);
     QLineEdit* folderEdit = new QLineEdit(m_settings.runFolder, &dialog);
+    QLineEdit* cardEdit = new QLineEdit(m_settings.cardImage, &dialog);
+    cardEdit->setPlaceholderText(tr("Default: repo card.img"));
+    QPushButton* cardBrowse = new QPushButton(tr("Browse..."), &dialog);
+    cardBrowse->setAutoDefault(false);
+    QWidget* cardRow = new QWidget(&dialog);
+    QHBoxLayout* cardLayout = new QHBoxLayout(cardRow);
+    cardLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->addWidget(cardEdit, 1);
+    cardLayout->addWidget(cardBrowse);
     layout->addRow(tr("WSL distro"), distroEdit);
     layout->addRow(tr("Run folder"), folderEdit);
+    layout->addRow(tr("Card image"), cardRow);
+
+    QListWidget* fileList = new QListWidget(&dialog);
+    fileList->setSelectionMode(QAbstractItemView::NoSelection);
+    fileList->setFocusPolicy(Qt::NoFocus);
+    fileList->setMaximumHeight(190);
+    QLabel* fileSummary = new QLabel(&dialog);
+    fileSummary->setWordWrap(true);
+    layout->addRow(new QLabel(tr("Run file sources"), &dialog));
+    layout->addRow(fileList);
+    layout->addRow(fileSummary);
 
     QLabel* status = new QLabel(tr("Check esp-emu and copy run files before Start."), &dialog);
     status->setWordWrap(true);
     QPushButton* checkButton = new QPushButton(tr("Check esp-emu"), &dialog);
     QPushButton* copyButton = new QPushButton(tr("Copy run files"), &dialog);
+    QPushButton* copyCheckButton = new QPushButton(tr("Copy and check"), &dialog);
+    checkButton->setAutoDefault(false);
+    copyButton->setAutoDefault(false);
+    copyCheckButton->setAutoDefault(false);
     QHBoxLayout* actions = new QHBoxLayout();
     actions->addWidget(checkButton);
     actions->addWidget(copyButton);
+    actions->addWidget(copyCheckButton);
     actions->addStretch(1);
     layout->addRow(actions);
     layout->addRow(status);
@@ -468,6 +521,71 @@ void MainWindow::onSetupClicked() {
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addRow(buttons);
+
+    connect(cardBrowse, &QPushButton::clicked, &dialog, [&] {
+        QString startDir = QDir(findRepoRoot())
+                               .filePath(QStringLiteral("examples/boards/lcdwiki_es3c28p"));
+        const QString current = cardEdit->text().trimmed();
+        if (!current.isEmpty()) {
+            const QFileInfo info(current);
+            if (info.absoluteDir().exists()) {
+                startDir = info.absolutePath();
+            }
+        }
+        const QString path = QFileDialog::getOpenFileName(
+            &dialog, tr("Choose SD card image"), startDir,
+            tr("Card images (*.img);;All files (*)"));
+        if (!path.isEmpty()) {
+            cardEdit->setText(path);
+        }
+    });
+
+    const auto updateFileChecklist = [&]() {
+        const QList<SetupFile> files = setupRunFiles(findRepoRoot(), cardEdit->text().trimmed());
+        fileList->clear();
+        int requiredTotal = 0;
+        int requiredFound = 0;
+        bool haveCard = false;
+        bool cardExists = false;
+        bool cardRequired = false;
+        for (const SetupFile& file : files) {
+            QString text = file.name;
+            if (file.exists) {
+                text += tr(" - found");
+            } else if (file.required) {
+                text += tr(" - missing");
+            } else {
+                text += tr(" - missing (optional)");
+            }
+            QListWidgetItem* item = new QListWidgetItem(text, fileList);
+            item->setToolTip(file.path);
+            if (file.isCard) {
+                haveCard = true;
+                cardExists = file.exists;
+                cardRequired = file.required;
+            } else {
+                ++requiredTotal;
+                if (file.exists) {
+                    ++requiredFound;
+                }
+            }
+        }
+        QString summary = tr("Required files: %1 of %2 found.")
+                              .arg(requiredFound)
+                              .arg(requiredTotal);
+        if (haveCard) {
+            if (cardExists) {
+                summary += QLatin1Char(' ') + tr("Card image: found.");
+            } else if (cardRequired) {
+                summary += QLatin1Char(' ') + tr("Card image: missing.");
+            } else {
+                summary += QLatin1Char(' ') + tr("Card image: missing (optional).");
+            }
+        }
+        fileSummary->setText(summary);
+    };
+    updateFileChecklist();
+    connect(cardEdit, &QLineEdit::textChanged, &dialog, [&] { updateFileChecklist(); });
 
     connect(checkButton, &QPushButton::clicked, &dialog, [&] {
         const QString distro = distroEdit->text().trimmed();
@@ -479,54 +597,38 @@ void MainWindow::onSetupClicked() {
             status->setText(tr("esp-emu not found in WSL distro '%1'.").arg(distro));
         }
     });
-    connect(copyButton, &QPushButton::clicked, &dialog, [&] {
+    const auto copyRunFiles = [&](bool checkAfterCopy) {
+        updateFileChecklist();
         const QString distro = distroEdit->text().trimmed();
         const QString runFolder = folderEdit->text().trimmed();
         if (distro.isEmpty() || runFolder.isEmpty()) {
             status->setText(tr("Enter a WSL distro and a run folder."));
             return;
         }
-        const QString repo = findRepoRoot();
-        struct CopyFile {
-            QString source;
-            QString name;
-            bool optional;
-        };
-        QList<CopyFile> files;
-        const auto add = [&](const QString& relative, const QString& name, bool optional = false) {
-            files.append({QDir(repo).filePath(relative), name, optional});
-        };
-        add(QStringLiteral("examples/boards/lcdwiki_es3c28p/board.json"),
-            QStringLiteral("board.json"));
-        add(QStringLiteral("firmware/lcdwiki_es3c28p_demo/lcdwiki_es3c28p_demo.bin"),
-            QStringLiteral("lcdwiki_es3c28p_demo.bin"));
-        const QStringList parts = {QStringLiteral("ili9341"), QStringLiteral("ft6336g"),
-                                   QStringLiteral("es8311"), QStringLiteral("ws2812"),
-                                   QStringLiteral("battery")};
-        for (const QString& part : parts) {
-            add(QStringLiteral("examples/parts/%1/target/wasm32-unknown-unknown/release/%1.wasm")
-                    .arg(part),
-                part + QStringLiteral(".wasm"));
+        const QString selectedCard = cardEdit->text().trimmed();
+        if (!selectedCard.isEmpty() && !QFileInfo(selectedCard).isFile()) {
+            status->setText(tr("Card image not found: %1").arg(selectedCard));
+            return;
         }
-        add(QStringLiteral("examples/boards/lcdwiki_es3c28p/card.img"),
-            QStringLiteral("card.img"), true);
-
+        const QList<SetupFile> files = setupRunFiles(findRepoRoot(), selectedCard);
         QStringList missing;
         QStringList optionalMissing;
-        QString script = QStringLiteral("set -e\nmkdir -p %1\n").arg(shellQuote(runFolder));
         int copied = 0;
-        for (const CopyFile& file : files) {
-            if (!QFileInfo::exists(file.source)) {
-                if (file.optional) {
-                    optionalMissing.append(file.name);
-                } else {
+        QString script = QStringLiteral("set -e\nmkdir -p %1\n").arg(shellQuote(runFolder));
+        for (const SetupFile& file : files) {
+            if (!file.exists) {
+                if (file.required) {
                     missing.append(file.name);
+                } else {
+                    optionalMissing.append(file.name);
                 }
                 continue;
             }
+            const QString destination = runFolder + QLatin1Char('/') + file.name;
             script += QStringLiteral("cp \"$(wslpath -u %1)\" %2\n")
-                          .arg(shellQuote(file.source),
-                               shellQuote(runFolder + QLatin1Char('/') + file.name));
+                          .arg(shellQuote(file.path), shellQuote(destination));
+            script += QStringLiteral("test -f %1 || { echo 'missing after copy: %2' >&2; exit 1; }\n")
+                          .arg(shellQuote(destination), file.name);
             ++copied;
         }
         if (!missing.isEmpty()) {
@@ -540,17 +642,27 @@ void MainWindow::onSetupClicked() {
         if (!copyProcess.waitForFinished(20000) ||
             copyProcess.exitStatus() != QProcess::NormalExit || copyProcess.exitCode() != 0) {
             copyProcess.kill();
-            status->setText(tr("Copy failed. Check the WSL distro and run folder."));
+            status->setText(tr("Copy failed or copied files are missing. Check the WSL distro and run folder."));
             return;
         }
-        QString message = tr("Copied %1 files to %2.").arg(copied).arg(runFolder);
+        QString message = tr("Copied and verified %1 files to %2.")
+                              .arg(copied)
+                              .arg(runFolder);
         if (!optionalMissing.isEmpty()) {
             message += QLatin1Char(' ') +
                        tr("Not copied (missing): %1.")
                            .arg(optionalMissing.join(QStringLiteral(", ")));
         }
+        if (checkAfterCopy) {
+            const bool found = checkEspEmu(distro);
+            message += QLatin1Char(' ') +
+                       (found ? tr("esp-emu found in WSL distro '%1'.").arg(distro)
+                              : tr("esp-emu not found in WSL distro '%1'.").arg(distro));
+        }
         status->setText(message);
-    });
+    };
+    connect(copyButton, &QPushButton::clicked, &dialog, [&] { copyRunFiles(false); });
+    connect(copyCheckButton, &QPushButton::clicked, &dialog, [&] { copyRunFiles(true); });
 
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -563,6 +675,7 @@ void MainWindow::onSetupClicked() {
     if (!runFolder.isEmpty()) {
         m_settings.runFolder = runFolder;
     }
+    m_settings.cardImage = cardEdit->text().trimmed();
     m_settings.save();
 }
 
@@ -650,6 +763,9 @@ void MainWindow::onControlConnected(bool connected) {
     if (connected) {
         m_startTimer->stop();
         m_pingLabel->setText(tr("Ping: ..."));
+        m_batteryDock->setConnected(true);
+        m_batteryPollTimer->start();
+        requestBatteryState();
         appendLogLine(tr("[gui] control connected"), true);
         if (!m_awaitingReplyAfterStall) {
             setState(SessionState::Connected);
@@ -660,6 +776,8 @@ void MainWindow::onControlConnected(bool connected) {
         return;
     }
     m_touchPending = false;
+    m_batteryPollTimer->stop();
+    m_batteryDock->setConnected(false);
     m_pingLabel->setText(tr("Ping: -"));
     appendLogLine(tr("[gui] control disconnected"), true);
     if (m_state == SessionState::Connected) {
@@ -694,6 +812,31 @@ void MainWindow::onControlReply() {
     } else {
         updateConnectionLabel();
         updateActions();
+    }
+}
+
+void MainWindow::onControlCommandReply(const QString& command, const QString& reply) {
+    if (command != QStringLiteral("part battery state") || !m_batteryDock) {
+        return;
+    }
+    BatteryReading reading;
+    if (parseBatteryState(reply, &reading)) {
+        m_batteryDock->setReadback(reading.adcMv, reading.batteryMv);
+    }
+}
+
+void MainWindow::onBatteryVoltageRequested(int mv) {
+    if (!m_controlConnected) {
+        return;
+    }
+    sendControl(QStringLiteral("part battery input set:voltage=") +
+                QString::number(mv / 1000.0, 'f', 2));
+    requestBatteryState();
+}
+
+void MainWindow::requestBatteryState() {
+    if (m_controlConnected) {
+        sendControl(QStringLiteral("part battery state"));
     }
 }
 
@@ -760,6 +903,9 @@ void MainWindow::onUartConnected(bool connected) {
     if (connected) {
         appendLogLine(tr("[gui] UART connected"), true);
     } else {
+        if (m_sdDock) {
+            m_sdDock->reset();
+        }
         appendLogLine(tr("[gui] UART disconnected"), true);
     }
     updateConnectionLabel();
@@ -768,6 +914,9 @@ void MainWindow::onUartConnected(bool connected) {
 
 void MainWindow::onUartLine(const QString& line) {
     appendLogLine(line, false);
+    if (m_sdDock) {
+        m_sdDock->applyLine(line);
+    }
     if (line.startsWith(QStringLiteral("STAGE:"))) {
         m_stageLabel->setText(QStringLiteral("Stage: ") + line.mid(6).trimmed());
     }
