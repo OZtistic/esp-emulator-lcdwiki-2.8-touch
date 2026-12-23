@@ -1,0 +1,96 @@
+// LCDWIKI 2.8inch IPS ESP32-S3 display (ES3C28P) bring-up demo.
+//
+// Order of work, printed as STAGE lines so the emulator can match them:
+//   display -> touch -> audio -> led -> tone -> ready
+// Then it polls the touch panel, draws a marker where a finger is, and
+// prints TOUCH lines.
+
+#include <cstdint>
+#include <cstdio>
+
+#include "audio.hpp"
+#include "board.hpp"
+#include "driver/i2c_master.h"
+#include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lcd.hpp"
+#include "led.hpp"
+#include "touch.hpp"
+
+namespace {
+
+i2c_master_bus_handle_t s_bus = nullptr;
+
+esp_err_t init_i2c()
+{
+    i2c_master_bus_config_t cfg = {};
+    cfg.i2c_port = I2C_NUM_0;
+    cfg.sda_io_num = static_cast<gpio_num_t>(board::I2C_SDA);
+    cfg.scl_io_num = static_cast<gpio_num_t>(board::I2C_SCL);
+    cfg.clk_source = I2C_CLK_SRC_DEFAULT;
+    cfg.glitch_ignore_cnt = 7;
+    cfg.flags.enable_internal_pullup = true;
+    return i2c_new_master_bus(&cfg, &s_bus);
+}
+
+}  // namespace
+
+extern "C" void app_main(void)
+{
+    std::printf("STAGE: boot\n");
+
+    ESP_ERROR_CHECK(init_i2c());
+
+    ESP_ERROR_CHECK(lcd::init());
+    lcd::draw_test_pattern();
+    ESP_ERROR_CHECK(lcd::flush());
+    std::printf("STAGE: display ready\n");
+
+    ESP_ERROR_CHECK(touch::init(s_bus));
+    std::printf("STAGE: touch ready\n");
+
+    ESP_ERROR_CHECK(audio::init(s_bus));
+    std::printf("STAGE: audio ready\n");
+
+    ESP_ERROR_CHECK(led::init());
+    std::printf("STAGE: led ready\n");
+
+    ESP_ERROR_CHECK(led::set_rgb(0, 16, 0));
+    std::printf("STAGE: led set\n");
+
+    ESP_ERROR_CHECK(audio::play_tone(440, 300));
+    std::printf("STAGE: tone done\n");
+
+    std::printf("STAGE: ready\n");
+
+    bool was_touched = false;
+    uint16_t last_x = 0;
+    uint16_t last_y = 0;
+
+    for (;;) {
+        bool touched = false;
+        uint16_t x = 0;
+        uint16_t y = 0;
+        if (touch::read(touched, x, y) == ESP_OK) {
+            if (touched && (!was_touched || x != last_x || y != last_y)) {
+                std::printf("TOUCH: x=%u y=%u\n", static_cast<unsigned>(x), static_cast<unsigned>(y));
+                lcd::draw_marker(x, y);
+                if (lcd::flush() != ESP_OK) {
+                    std::printf("ERROR: display flush failed\n");
+                }
+                was_touched = true;
+                last_x = x;
+                last_y = y;
+            } else if (!touched && was_touched) {
+                std::printf("TOUCH: released\n");
+                lcd::draw_test_pattern();
+                if (lcd::flush() != ESP_OK) {
+                    std::printf("ERROR: display flush failed\n");
+                }
+                was_touched = false;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
