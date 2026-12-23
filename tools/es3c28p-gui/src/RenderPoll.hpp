@@ -4,7 +4,7 @@
 // Poll fast for a short burst after a frame change or touch input, then idle.
 class RenderPoll {
 public:
-    static constexpr int IdleMs = 15;
+    static constexpr int IdleMs = 25;
     static constexpr int FastMs = 5;
     static constexpr int FastPolls = 40;
 

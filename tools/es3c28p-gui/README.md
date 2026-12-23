@@ -48,7 +48,7 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 
 - render reply parsing (direct hex decode to RGBX8888) and changed-row
   framebuffer copy;
-- adaptive render polling state (15 ms idle, 5 ms bursts of 40 polls);
+- adaptive render polling state (25 ms idle, 5 ms bursts of 40 polls);
 - ping-priority flow over loopback with a fake control server: `part display
   input redraw` and the first render on connect, first ping after the first
   render reply, ping at an empty queue, deferred next render while the ping
@@ -123,13 +123,15 @@ ping waits for the first render reply. When a ping is due, the next render
 poll waits until the ping finishes. So the ping value is the
 control round trip and does not include render time. The first ping log line
 is written after the first frame.
-The poll has a 15 ms idle gap and a 5 ms burst for 200 ms after a frame
-change or touch input, to keep touch response quick. The first frame and
-first paint log lines include decode time and paint time.
+The poll has a 25 ms idle gap and a 5 ms burst for 200 ms after a frame
+change or touch input. Touch input also sends an immediate render request,
+so the idle gap does not add touch latency. The 5 ms burst keeps follow-up
+frames quick. The first frame and first paint log lines include decode time
+and paint time.
 
 ## Measured on 2026-12-23 (WSL emulator)
 
-The first numbers were measured before the 15 ms poll and paint changes.
+The first numbers were measured before the paint and poll changes.
 
 - Ping: 1.0 to 2.4 ms on loopback after the priority ping change. Earlier
   run: 1.3 to 6.3 ms.
@@ -141,11 +143,11 @@ The first numbers were measured before the 15 ms poll and paint changes.
 - Reset to `STAGE: ready`: 4.6 to 4.8 s (includes about 3.75 s of melody).
 - EN high to `STAGE: ready`: 4.7 to 4.8 s. With EN low, the chip stays in
   reset and the firmware does not boot.
-- Idle CPU of the app at the 15 ms poll: 4.06% of one core over 5 s (owned
-  emulator) and 5.94% over 5 s (attached emulator). Over 10 s: 4.53% owned
-  and 4.69% attached. The old 25 ms poll measured 1.56% owned and 2.19%
-  attached over 5 s, so the 15 ms poll uses about two to three times more
-  idle CPU.
+- Idle CPU of the app at the 25 ms poll: 1.56% of one core (owned emulator)
+  and 2.19% (attached emulator), over 5 s. At the 15 ms poll it was 4.06%
+  owned and 5.94% attached over 5 s (4.53% and 4.69% over 10 s). The 15 ms
+  poll cost two to three times more idle CPU and did not change touch
+  latency, so the poll is 25 ms again.
 - Screenshot: 240 x 320 PNG (1,068 bytes) with the expected bar colors.
 
 I retested Start, touch, Stop, Attach, Reset, EN low/high, and Screenshot
@@ -171,8 +173,8 @@ paused (`kill -STOP`), the control reply timed out after 3000 ms and the
 state stayed `Stalled, retrying control...`. After `kill -CONT`, a reply
 arrived, the state returned to Connected (attached), and the full redraw
 arrived. The unit checks still passed. The firmware headless check passed
-46 checks earlier. Idle CPU at the 15 ms poll was measured later: see the
-idle CPU note above.
+46 checks earlier. Idle CPU was measured at 15 ms later, then the poll was
+set back to 25 ms: see the idle CPU note above.
 
 ## WSL networking
 

@@ -113,7 +113,7 @@ void testAdaptivePolling() {
     RenderPoll poll;
     CHECK(poll.fastPollsRemaining() == 0);
     CHECK(poll.onNoChange() == RenderPoll::IdleMs);
-    CHECK(RenderPoll::IdleMs == 15);
+    CHECK(RenderPoll::IdleMs == 25);
     CHECK(RenderPoll::FastMs == 5);
     CHECK(RenderPoll::FastPolls == 40);
 
