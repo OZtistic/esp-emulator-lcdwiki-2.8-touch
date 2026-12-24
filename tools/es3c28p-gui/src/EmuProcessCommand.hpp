@@ -10,7 +10,11 @@ namespace EmuProcessCommand {
 QString tagForPid(qint64 pid);
 
 QString startScript(const QString& tag, const QString& runFolder, quint16 uartPort,
-                    quint16 controlPort, const QString& bleHciBackend = QString());
+                    quint16 controlPort, const QString& audioWavPath,
+                    const QString& bleHciBackend = QString());
+
+// Convert a Windows path to the WSL /mnt/<drive> path form.
+QString wslPath(const QString& windowsPath);
 
 QString stopScript(const QString& tag);
 

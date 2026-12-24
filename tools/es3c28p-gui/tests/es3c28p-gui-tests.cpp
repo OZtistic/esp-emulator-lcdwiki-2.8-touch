@@ -22,11 +22,13 @@
 #include "EmuProcessCommand.hpp"
 #include "FrameStore.hpp"
 #include "LedState.hpp"
+#include "LiveAudioRate.hpp"
 #include "RadioState.hpp"
 #include "RenderPoll.hpp"
 #include "RunFiles.hpp"
 #include "SdCardState.hpp"
 #include "Settings.hpp"
+#include "WavHeader.hpp"
 
 namespace {
 
@@ -46,6 +48,30 @@ void check(bool ok, const char* expression, int line) {
 void appendU16(QByteArray& out, int value) {
     out.append(char(value & 0xff));
     out.append(char((value >> 8) & 0xff));
+}
+
+void appendU32(QByteArray& out, quint32 value) {
+    appendU16(out, int(value & 0xffffu));
+    appendU16(out, int((value >> 16) & 0xffffu));
+}
+
+QByteArray makePcmWavHeader(int channels, int sampleRate, int bits, int dataBytes = 0) {
+    QByteArray out;
+    out.append(QByteArrayLiteral("RIFF"));
+    appendU32(out, quint32(36 + dataBytes));
+    out.append(QByteArrayLiteral("WAVE"));
+    out.append(QByteArrayLiteral("fmt "));
+    appendU32(out, 16);
+    appendU16(out, 1);
+    appendU16(out, channels);
+    appendU32(out, quint32(sampleRate));
+    const int blockAlign = channels * bits / 8;
+    appendU32(out, quint32(sampleRate * blockAlign));
+    appendU16(out, blockAlign);
+    appendU16(out, bits);
+    out.append(QByteArrayLiteral("data"));
+    appendU32(out, quint32(dataBytes));
+    return out;
 }
 
 QByteArray makeRenderReply(int firstRow, int rowCount, int width, int height,
@@ -359,6 +385,86 @@ void testRadioStateParsing() {
     CHECK(!applyBleLine(QStringLiteral("STAGE: ready"), &state));
     CHECK(state.bleState == QStringLiteral("No BLE symbols in firmware"));
     CHECK(state.wifiSsid == QStringLiteral("lab ap"));
+}
+
+void testWavHeaderParsing() {
+    WavFormat format;
+    const QByteArray good = makePcmWavHeader(1, 16000, 16, 64000);
+    CHECK(parseWavHeader(good, &format));
+    CHECK(format.channels == 1);
+    CHECK(format.sampleRate == 16000);
+    CHECK(format.bits == 16);
+    CHECK(format.blockAlign == 2);
+    CHECK(format.dataOffset == 44);
+    CHECK(format.isValid());
+
+    CHECK(parseWavHeader(makePcmWavHeader(2, 48000, 16, 0), &format));
+    CHECK(format.channels == 2);
+    CHECK(format.sampleRate == 48000);
+    CHECK(format.blockAlign == 4);
+
+    CHECK(!parseWavHeader(good.left(20), &format));
+    CHECK(!parseWavHeader(good.left(36), &format));
+    CHECK(!parseWavHeader(QByteArrayLiteral("RIFF\0\0\0\0WAVE"), &format));
+
+    QByteArray bad = good;
+    bad[20] = char(3);
+    CHECK(!parseWavHeader(bad, &format));
+    bad = good;
+    bad[22] = 0;
+    bad[23] = 0;
+    CHECK(!parseWavHeader(bad, &format));
+    bad = good;
+    bad[34] = char(8);
+    bad[35] = 0;
+    CHECK(!parseWavHeader(bad, &format));
+}
+
+void testLiveAudioSampleRate() {
+    LiveAudioRate rate;
+    CHECK(rate.rate() == 16000);
+    CHECK(!rate.hasReport());
+    rate.reset(0);
+    CHECK(rate.rate() == 16000);
+    CHECK(!rate.hasReport());
+    rate.reset(48000);
+    CHECK(rate.rate() == 48000);
+    rate.reset(16000);
+    CHECK(rate.rate() == 16000);
+
+    AudioState state;
+    CHECK(parseAudioState(QStringLiteral(
+              "ok playing=true level-dbfs=-12 volume-db=0 muted=false "
+              "amplifier=true play-hz=48000 record-hz=16000 tone-hz=0"),
+          &state));
+    CHECK(rate.updateFromCodec(state.playHz));
+    CHECK(rate.hasReport());
+    CHECK(rate.rate() == 48000);
+    CHECK(!rate.updateFromCodec(state.playHz));
+    CHECK(rate.rate() == 48000);
+
+    CHECK(parseAudioState(QStringLiteral(
+              "ok playing=false level-dbfs=-99 volume-db=-20 muted=true "
+              "amplifier=false play-hz=0 record-hz=0 tone-hz=0"),
+          &state));
+    CHECK(!rate.updateFromCodec(state.playHz));
+    CHECK(rate.rate() == 48000);
+    CHECK(!rate.updateFromCodec(999));
+    CHECK(!rate.updateFromCodec(384001));
+    CHECK(rate.rate() == 48000);
+
+    LiveAudioRate fallbackRate;
+    CHECK(!fallbackRate.updateFromCodec(0));
+    CHECK(!fallbackRate.hasReport());
+    CHECK(fallbackRate.rate() == 16000);
+    CHECK(!fallbackRate.updateFromCodec(999));
+    CHECK(!fallbackRate.hasReport());
+
+    fallbackRate.reset(16000);
+    CHECK(!fallbackRate.hasReport());
+    CHECK(!fallbackRate.updateFromCodec(16000));
+    CHECK(fallbackRate.hasReport());
+    CHECK(fallbackRate.rate() == 16000);
 }
 
 void testSdCardStateParsing() {
@@ -712,20 +818,29 @@ void testProcessCommands() {
     CHECK(tag == QStringLiteral("es3c28p-gui-4242"));
     CHECK(EmuProcessCommand::tagForPid(4243) != tag);
 
+    CHECK(EmuProcessCommand::wslPath(
+              QStringLiteral("C:\\Users\\Test User\\Temp\\a.wav")) ==
+          QStringLiteral("/mnt/c/Users/Test User/Temp/a.wav"));
+    CHECK(EmuProcessCommand::wslPath(QStringLiteral("/mnt/c/a.wav")) ==
+          QStringLiteral("/mnt/c/a.wav"));
+
     const QString start = EmuProcessCommand::startScript(
-        tag, QStringLiteral("/home/agent/esp-emu-run/es3c28p"), 5555, 5556);
+        tag, QStringLiteral("/home/agent/esp-emu-run/es3c28p"), 5555, 5556,
+        QStringLiteral("C:/Users/Test User/AppData/Local/Temp/es3c28p-gui-audio-4242.wav"));
     CHECK(start == QStringLiteral(
                        "command -v esp-emu >/dev/null 2>&1 || "
                        "{ echo 'esp-emu not found in WSL; use Setup to check it' >&2; exit 127; }; "
                        "cd '/home/agent/esp-emu-run/es3c28p' && exec -a es3c28p-gui-4242 "
                        "esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin "
-                       "--elf lcdwiki_es3c28p_demo.elf --psram-size 8M "
-                       "--cosim-board board.json --uart-tcp 127.0.0.1:5555 "
-                       "--control-tcp 127.0.0.1:5556"));
+                       "--elf lcdwiki_es3c28p_demo.elf "
+                       "--psram-size 8M --cosim-board board.json "
+                       "--uart-tcp 127.0.0.1:5555 --control-tcp 127.0.0.1:5556 "
+                       "--part-wav 'codec=/mnt/c/Users/Test User/AppData/Local/Temp/"
+                       "es3c28p-gui-audio-4242.wav'"));
 
     const QString externalStart = EmuProcessCommand::startScript(
         tag, QStringLiteral("/home/agent/esp-emu-run/es3c28p"), 5555, 5556,
-        QStringLiteral("tcp:127.0.0.1:9544"));
+        QString(), QStringLiteral("tcp:127.0.0.1:9544"));
     CHECK(externalStart.contains(
         QStringLiteral("--elf lcdwiki_es3c28p_demo.elf --psram-size 8M")));
     CHECK(externalStart.endsWith(
@@ -733,7 +848,7 @@ void testProcessCommands() {
 
     const QString adapterStart = EmuProcessCommand::startScript(
         tag, QStringLiteral("/home/agent/esp-emu-run/es3c28p"), 5555, 5556,
-        QStringLiteral("hci0"));
+        QString(), QStringLiteral("hci0"));
     CHECK(adapterStart.endsWith(
         QStringLiteral("--control-tcp 127.0.0.1:5556 --ble-hci 'hci0'")));
 
@@ -760,6 +875,8 @@ int main(int argc, char** argv) {
     testAdaptivePolling();
     testBatteryStateParsing();
     testAudioStateParsing();
+    testWavHeaderParsing();
+    testLiveAudioSampleRate();
     testLedStateParsing();
     testRadioStateParsing();
     testSdCardStateParsing();

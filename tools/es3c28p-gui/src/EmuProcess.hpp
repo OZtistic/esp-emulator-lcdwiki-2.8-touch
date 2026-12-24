@@ -15,7 +15,8 @@ public:
     ~EmuProcess() override;
 
     virtual void start(const QString& distro, const QString& runFolder, quint16 uartPort,
-                       quint16 controlPort, const QString& bleHciBackend);
+                       quint16 controlPort, const QString& audioWavPath,
+                       const QString& bleHciBackend);
     // Starts the WSL stop helper and returns at once. stoppingChanged(false)
     // follows when the helper and the emulator process have both finished.
     virtual void stop();

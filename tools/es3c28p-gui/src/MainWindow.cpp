@@ -11,6 +11,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -40,6 +41,7 @@
 #include "BatteryState.hpp"
 #include "LedDock.hpp"
 #include "LedState.hpp"
+#include "LiveAudio.hpp"
 #include "RadioDock.hpp"
 #include "RunFiles.hpp"
 #include "SdCardDock.hpp"
@@ -76,6 +78,13 @@ MainWindow::MainWindow(EmuProcess* process, QWidget* parent)
     }
     m_settings.load();
     setupUi();
+    m_liveAudio = new LiveAudioSink(this);
+    connect(m_liveAudio, &LiveAudioSink::logMessage, this,
+            [this](const QString& line) {
+                appendLogLine(QStringLiteral("[gui] ") + line, true);
+            });
+    connect(m_liveAudio, &LiveAudioSink::statusChanged, m_audioDock,
+            &AudioDock::setLiveStatus);
     restoreWindowLayout();
     setupWorkers();
     m_startTimer = new QTimer(this);
@@ -108,6 +117,12 @@ MainWindow::MainWindow(EmuProcess* process, QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    if (m_liveAudio) {
+        m_liveAudio->stop();
+    }
+    if (!m_audioWavPath.isEmpty()) {
+        QFile::remove(m_audioWavPath);
+    }
     cancelRunFolderCheck();
     if (m_control) {
         QMetaObject::invokeMethod(
@@ -461,6 +476,9 @@ void MainWindow::clearRunState() {
     if (m_ledDock) {
         m_ledDock->reset();
     }
+    if (m_liveAudio) {
+        m_liveAudio->stop();
+    }
     m_audioDock->reset();
     m_radioDock->reset();
     if (m_sdDock) {
@@ -477,10 +495,17 @@ void MainWindow::startEmulator() {
     m_attachedMode = false;
     clearRunState();
     m_radioDock->setBleLaunchState(m_settings.bleBackendLabel(), tr("ELF passed"));
+    m_audioWavPath = QDir(QDir::tempPath())
+                         .filePath(QStringLiteral("es3c28p-gui-audio-%1.wav")
+                                       .arg(QCoreApplication::applicationPid()));
+    QFile::remove(m_audioWavPath);
+    if (m_liveAudio) {
+        m_liveAudio->start(m_audioWavPath);
+    }
     setState(SessionState::Starting);
     m_startTimer->start(15000);
     m_process->start(m_settings.wslDistro, m_settings.runFolder, m_settings.uartPort,
-                     m_settings.controlPort, m_settings.bleHciBackend());
+                     m_settings.controlPort, m_audioWavPath, m_settings.bleHciBackend());
     connectClients(QStringLiteral("127.0.0.1"), m_settings.uartPort, m_settings.controlPort);
 }
 
@@ -574,6 +599,9 @@ void MainWindow::onStopClicked() {
     }
     m_startTimer->stop();
     m_attachedMode = false;
+    if (m_liveAudio) {
+        m_liveAudio->stop();
+    }
     disconnectClients();
     if (m_process && m_process->isRunning()) {
         m_process->stop();
@@ -1063,6 +1091,9 @@ void MainWindow::onControlCommandReply(const QString& command, const QString& re
         AudioState state;
         if (parseAudioState(reply, &state)) {
             m_audioDock->setState(state);
+            if (m_liveAudio) {
+                m_liveAudio->setPlaybackRate(state.playHz);
+            }
         }
     }
 }
@@ -1195,6 +1226,13 @@ void MainWindow::onUartLine(const QString& line) {
 void MainWindow::onEmuRunning(bool running) {
     if (!running) {
         m_radioDock->reset();
+        if (m_liveAudio) {
+            m_liveAudio->stop();
+        }
+        if (!m_audioWavPath.isEmpty()) {
+            QFile::remove(m_audioWavPath);
+            m_audioWavPath.clear();
+        }
         if (!m_attachedMode) {
             disconnectClients();
         }

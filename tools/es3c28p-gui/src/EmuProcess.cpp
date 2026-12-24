@@ -67,7 +67,8 @@ bool EmuProcess::needsRunFolderCheck() const {
 }
 
 void EmuProcess::start(const QString& distro, const QString& runFolder, quint16 uartPort,
-                       quint16 controlPort, const QString& bleHciBackend) {
+                       quint16 controlPort, const QString& audioWavPath,
+                       const QString& bleHciBackend) {
     if (m_process.state() != QProcess::NotRunning || m_stopping) {
         return;
     }
@@ -76,7 +77,7 @@ void EmuProcess::start(const QString& distro, const QString& runFolder, quint16 
     m_outputBuffer.clear();
     m_stopHelperDone = false;
     const QString script = EmuProcessCommand::startScript(
-        m_tag, runFolder, uartPort, controlPort, bleHciBackend);
+        m_tag, runFolder, uartPort, controlPort, audioWavPath, bleHciBackend);
     m_process.start(QStringLiteral("wsl.exe"), EmuProcessCommand::wslArguments(m_distro, script));
 }
 

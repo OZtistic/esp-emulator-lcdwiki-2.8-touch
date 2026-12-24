@@ -15,6 +15,7 @@ public:
 
     void setConnected(bool connected);
     void setState(const AudioState& state);
+    void setLiveStatus(const QString& status);
     void reset();
 
 signals:
@@ -29,5 +30,6 @@ private:
     QLabel* m_playLabel = nullptr;
     QLabel* m_recordLabel = nullptr;
     QLabel* m_toneLabel = nullptr;
+    QLabel* m_liveLabel = nullptr;
     QSpinBox* m_toneBox = nullptr;
 };

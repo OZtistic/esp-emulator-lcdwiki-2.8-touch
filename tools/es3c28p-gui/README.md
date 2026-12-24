@@ -52,7 +52,9 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 - battery state reply parsing (`adc_mv`, `battery_mv`, field order, bad
   replies);
 - audio codec state reply parsing (`playing`, level, volume, mute, amplifier,
-  rates, microphone tone, field order, bad replies);
+  rates, microphone tone, field order, bad replies), PCM WAV header parsing
+  (format fields, missing chunks, malformed headers), and live audio
+  sample-rate fallback and codec play-rate updates;
 - LED state reply parsing (`frames`, `pixels`, pixel colors, field order, bad
   replies);
 - radio emulator line parsing (Wi-Fi SoftAP security and SSID, BLE
@@ -70,7 +72,8 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
   is in flight, queue drain with other commands, command reply routing, and
   the render poll resumes after the ping reply;
 - WSL process commands (pid tag, start script with the esp-emu check, ELF,
-  BLE backend, stop script, arguments).
+  BLE backend, and live WAV capture, WSL path conversion, stop script,
+  arguments).
 
 `es3c28p-gui-smoke.exe` runs a smoke test of the real window against fake
 control and UART servers and a fake emulator process. It triggers Start, Stop,
@@ -163,8 +166,17 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   set:tone-hz=<Hz>` and reads the state again. The control is disabled until
   the control channel connects. Start clears the tone. Attach clears the
   dock, then shows the attached emulator's current state and tone. Stop or
-  a control disconnect resets the labels and disables the control. Live
-  audio playback is not in this dock yet.
+  a control disconnect resets the labels and disables the control. For a
+  local Start, the wrapper passes `--part-wav codec=<temp WAV>` to esp-emu and
+  plays the growing mono 16-bit PCM file on the default Windows audio device
+  with a WaveOut sink. It waits for the first valid codec play rate from
+  `part codec state` before it opens the audio device. If no valid rate
+  arrives within 2 seconds after the placeholder WAV appears, it uses
+  16 kHz.
+  `Live audio:` shows `Starting`,
+  `Playing`, `-`, or `Unavailable`. Stop, a process exit, or closing the
+  window stops playback and removes the temp WAV. Attach has no live audio
+  because the wrapper did not start that emulator.
 - **LED dock**: shows the WS2812 state and color from the firmware. It polls
   `part led state` every 500 ms and shows `State: set` after a frame latches,
   `State: no frame` before that, the frame and pixel counts, and the color
@@ -286,6 +298,5 @@ dock layout are saved with `QSettings` (organization
 - Wi-Fi controls or live Bluetooth link state (esp-emu 1.6.0 logs the
   SoftAP configuration and BLE interception lines, not association or
   connection state).
-- Live audio playback.
 - Microphone WAV file input (the audio dock can inject a test tone only).
 - Flashing the real board.

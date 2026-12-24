@@ -27,6 +27,7 @@ class SdCardDock;
 class EmuControlClient;
 class EmuProcess;
 class EmuUartClient;
+class LiveAudioSink;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -111,6 +112,7 @@ private:
     EmuUartClient* m_uart = nullptr;
 
     DisplayCanvas* m_canvas = nullptr;
+    LiveAudioSink* m_liveAudio = nullptr;
     QPlainTextEdit* m_log = nullptr;
     QDockWidget* m_logDock = nullptr;
     QCheckBox* m_pauseBox = nullptr;
@@ -142,6 +144,7 @@ private:
     QProcess* m_startCheckProcess = nullptr;
 
     SessionState m_state = SessionState::Stopped;
+    QString m_audioWavPath;
     bool m_controlConnected = false;
     bool m_uartConnected = false;
     bool m_attachedMode = false;

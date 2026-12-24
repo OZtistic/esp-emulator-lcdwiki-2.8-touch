@@ -1,5 +1,8 @@
 #include "EmuProcessCommand.hpp"
 
+#include <QDir>
+#include <QStringList>
+
 namespace {
 
 QString shellQuote(const QString& text) {
@@ -16,8 +19,27 @@ QString tagForPid(qint64 pid) {
     return QStringLiteral("es3c28p-gui-%1").arg(pid);
 }
 
+QString wslPath(const QString& windowsPath) {
+    QString path = QDir::fromNativeSeparators(windowsPath);
+    if (path.size() >= 2 && path.at(1) == QLatin1Char(':')) {
+        const QChar drive = path.at(0).toLower();
+        QString rest = path.mid(2);
+        if (!rest.startsWith(QLatin1Char('/'))) {
+            rest.prepend(QLatin1Char('/'));
+        }
+        return QStringLiteral("/mnt/%1").arg(drive) + rest;
+    }
+    return path;
+}
+
 QString startScript(const QString& tag, const QString& runFolder, quint16 uartPort,
-                    quint16 controlPort, const QString& bleHciBackend) {
+                    quint16 controlPort, const QString& audioWavPath,
+                    const QString& bleHciBackend) {
+    QString partWavArgument;
+    if (!audioWavPath.isEmpty()) {
+        partWavArgument = QStringLiteral(" --part-wav ") +
+                          shellQuote(QStringLiteral("codec=") + wslPath(audioWavPath));
+    }
     QString bleArgument;
     if (!bleHciBackend.trimmed().isEmpty()) {
         bleArgument = QStringLiteral(" --ble-hci ") + shellQuote(bleHciBackend.trimmed());
@@ -27,13 +49,14 @@ QString startScript(const QString& tag, const QString& runFolder, quint16 uartPo
                "{ echo 'esp-emu not found in WSL; use Setup to check it' >&2; exit 127; }; "
                "cd '%1' && exec -a %2 esp-emu --chip esp32s3 "
                "--firmware lcdwiki_es3c28p_demo.bin --elf lcdwiki_es3c28p_demo.elf "
-               "--psram-size 8M --cosim-board board.json "
-               "--uart-tcp 127.0.0.1:%3 --control-tcp 127.0.0.1:%4%5")
+               "--psram-size 8M --cosim-board board.json --uart-tcp 127.0.0.1:%3 "
+               "--control-tcp 127.0.0.1:%4%5%6")
         .arg(runFolder)
         .arg(tag)
         .arg(uartPort)
         .arg(controlPort)
-        .arg(bleArgument);
+        .arg(bleArgument)
+        .arg(partWavArgument);
 }
 
 QString stopScript(const QString& tag) {

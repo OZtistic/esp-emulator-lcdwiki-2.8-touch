@@ -4,6 +4,8 @@
 #include <QCoreApplication>
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QLabel>
 #include <QMainWindow>
@@ -70,16 +72,23 @@ public:
     QString lastRunFolder;
     quint16 lastUartPort = 0;
     quint16 lastControlPort = 0;
+    QString lastAudioWavPath;
     QString lastBleHciBackend;
 
     void start(const QString& distro, const QString& runFolder, quint16 uartPort,
-               quint16 controlPort, const QString& bleHciBackend) override {
+               quint16 controlPort, const QString& audioWavPath,
+               const QString& bleHciBackend) override {
         ++startCount;
         lastDistro = distro;
         lastRunFolder = runFolder;
         lastUartPort = uartPort;
         lastControlPort = controlPort;
+        lastAudioWavPath = audioWavPath;
         lastBleHciBackend = bleHciBackend;
+        QFile wavFile(audioWavPath);
+        if (wavFile.open(QIODevice::WriteOnly)) {
+            wavFile.close();
+        }
         m_running = true;
         emit runningChanged(true);
         emit outputLine(QStringLiteral(
@@ -282,18 +291,29 @@ int main(int argc, char** argv) {
     QLabel* stageLabel = window.findChild<QLabel*>(QStringLiteral("StageLabel"));
     QLabel* frameLabel = window.findChild<QLabel*>(QStringLiteral("FrameLabel"));
     QDockWidget* radioDock = window.findChild<QDockWidget*>(QStringLiteral("RadioDock"));
+    QDockWidget* audioDock = window.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
     CHECK(startAction != nullptr);
     CHECK(stopAction != nullptr);
     CHECK(connectionLabel != nullptr);
     CHECK(stageLabel != nullptr);
     CHECK(frameLabel != nullptr);
     CHECK(radioDock != nullptr);
+    CHECK(audioDock != nullptr);
     if (!startAction || !stopAction || !connectionLabel || !stageLabel || !frameLabel ||
-        !radioDock) {
+        !radioDock || !audioDock) {
         return 1;
     }
     const auto radioHasText = [radioDock](const QString& text) {
         const auto labels = radioDock->findChildren<QLabel*>();
+        for (QLabel* label : labels) {
+            if (label->text() == text) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto audioHasText = [audioDock](const QString& text) {
+        const auto labels = audioDock->findChildren<QLabel*>();
         for (QLabel* label : labels) {
             if (label->text() == text) {
                 return true;
@@ -314,6 +334,7 @@ int main(int argc, char** argv) {
     CHECK(fakeProcess->lastRunFolder == QStringLiteral("/smoke/run"));
     CHECK(fakeProcess->lastUartPort == startUart.port());
     CHECK(fakeProcess->lastControlPort == startControl.port());
+    CHECK(fakeProcess->lastAudioWavPath.endsWith(QStringLiteral(".wav")));
     CHECK(fakeProcess->lastBleHciBackend.isEmpty());
     CHECK(waitUntil([&] {
         return startControl.connections >= 1 && startUart.connections >= 1 &&
@@ -330,6 +351,7 @@ int main(int argc, char** argv) {
                    QStringLiteral("Security: WPA2/WPA3 transition enabled (PWE Both)")) &&
                radioHasText(QStringLiteral("BLE backend: Built-in virtual controller")) &&
                radioHasText(QStringLiteral("BLE state: ELF passed")) &&
+               audioHasText(QStringLiteral("Live audio: Starting")) &&
                connectionLabel->text() == QStringLiteral("Connected (WSL)");
     }));
     CHECK(!startAction->isEnabled());
@@ -360,6 +382,8 @@ int main(int argc, char** argv) {
                radioHasText(QStringLiteral("Security: -")) &&
                radioHasText(QStringLiteral("BLE backend: -")) &&
                radioHasText(QStringLiteral("BLE state: -")) &&
+               audioHasText(QStringLiteral("Live audio: -")) &&
+               !QFileInfo::exists(fakeProcess->lastAudioWavPath) &&
                startAction->isEnabled() && !stopAction->isEnabled() &&
                startControl.disconnects >= 1 && startUart.disconnects >= 1;
     }));
@@ -398,8 +422,6 @@ int main(int argc, char** argv) {
     // Layout save: close the shown window and check that the geometry and
     // dock state are written and restored, including a floating dock.
     window.resize(1000, 720);
-    QDockWidget* audioDock = window.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
-    CHECK(audioDock != nullptr);
     if (audioDock) {
         audioDock->setFloating(true);
     }

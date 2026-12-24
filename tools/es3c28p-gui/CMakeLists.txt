@@ -14,6 +14,10 @@ set(ES3C28P_GUI_SOURCES
     src/AudioDock.hpp
     src/AudioDock.cpp
     src/AudioState.hpp
+    src/LiveAudio.hpp
+    src/LiveAudio.cpp
+    src/LiveAudioRate.hpp
+    src/WavHeader.hpp
     src/BatteryDock.hpp
     src/BatteryDock.cpp
     src/BatteryState.hpp
@@ -79,6 +83,11 @@ qt_add_executable(es3c28p-gui-smoke
 
 target_include_directories(es3c28p-gui-smoke PRIVATE src)
 target_link_libraries(es3c28p-gui-smoke PRIVATE Qt6::Widgets Qt6::Network)
+
+if(WIN32)
+    target_link_libraries(es3c28p-gui PRIVATE winmm)
+    target_link_libraries(es3c28p-gui-smoke PRIVATE winmm)
+endif()
 
 set_target_properties(es3c28p-gui-smoke PROPERTIES WIN32_EXECUTABLE FALSE)
 

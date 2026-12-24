@@ -34,6 +34,10 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
     layout->addWidget(m_recordLabel);
     layout->addWidget(m_toneLabel);
 
+    m_liveLabel = new QLabel(panel);
+    m_liveLabel->setWordWrap(true);
+    layout->addWidget(m_liveLabel);
+
     QHBoxLayout* toneRow = new QHBoxLayout();
     toneRow->addWidget(new QLabel(tr("Test tone"), panel));
     m_toneBox = new QSpinBox(panel);
@@ -69,6 +73,11 @@ void AudioDock::reset() {
     m_playLabel->setText(tr("Play rate: -"));
     m_recordLabel->setText(tr("Record rate: -"));
     m_toneLabel->setText(tr("Mic tone: -"));
+    m_liveLabel->setText(tr("Live audio: -"));
+}
+
+void AudioDock::setLiveStatus(const QString& status) {
+    m_liveLabel->setText(tr("Live audio: %1").arg(status));
 }
 
 void AudioDock::setConnected(bool connected) {
