@@ -243,6 +243,7 @@ void MainWindow::setupUi() {
     m_pingLabel = new QLabel(tr("Ping: -"), this);
     m_pingLabel->setMinimumWidth(90);
     m_frameLabel = new QLabel(tr("Frame: -"), this);
+    m_frameLabel->setObjectName(QStringLiteral("FrameLabel"));
     m_frameLabel->setMinimumWidth(170);
 
     statusBar()->addWidget(m_connLabel, 1);
@@ -559,6 +560,8 @@ void MainWindow::cancelRunFolderCheck() {
 }
 
 void MainWindow::onStopClicked() {
+    m_stageLabel->setText(tr("Stage: -"));
+    m_frameLabel->setText(tr("Frame: -"));
     if (m_startCheckProcess) {
         cancelRunFolderCheck();
         setState(SessionState::Stopped);

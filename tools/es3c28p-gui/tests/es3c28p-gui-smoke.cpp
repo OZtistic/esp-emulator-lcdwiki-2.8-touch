@@ -80,6 +80,9 @@ public:
         lastControlPort = controlPort;
         m_running = true;
         emit runningChanged(true);
+        emit outputLine(QStringLiteral(
+            "[INFO  machine] WiFi SoftAP: WPA2/WPA3 transition enabled (PWE Both) "
+            "for SSID 'myssid'"));
     }
 
     void stop() override {
@@ -275,13 +278,27 @@ int main(int argc, char** argv) {
     QAction* stopAction = window.findChild<QAction*>(QStringLiteral("StopAction"));
     QLabel* connectionLabel = window.findChild<QLabel*>(QStringLiteral("ConnectionLabel"));
     QLabel* stageLabel = window.findChild<QLabel*>(QStringLiteral("StageLabel"));
+    QLabel* frameLabel = window.findChild<QLabel*>(QStringLiteral("FrameLabel"));
+    QDockWidget* radioDock = window.findChild<QDockWidget*>(QStringLiteral("RadioDock"));
     CHECK(startAction != nullptr);
     CHECK(stopAction != nullptr);
     CHECK(connectionLabel != nullptr);
     CHECK(stageLabel != nullptr);
-    if (!startAction || !stopAction || !connectionLabel || !stageLabel) {
+    CHECK(frameLabel != nullptr);
+    CHECK(radioDock != nullptr);
+    if (!startAction || !stopAction || !connectionLabel || !stageLabel || !frameLabel ||
+        !radioDock) {
         return 1;
     }
+    const auto radioHasText = [radioDock](const QString& text) {
+        const auto labels = radioDock->findChildren<QLabel*>();
+        for (QLabel* label : labels) {
+            if (label->text() == text) {
+                return true;
+            }
+        }
+        return false;
+    };
 
     CHECK(startAction->isEnabled());
     CHECK(!stopAction->isEnabled());
@@ -304,6 +321,11 @@ int main(int argc, char** argv) {
                startControl.hasCommand(QStringLiteral("part codec state")) &&
                startControl.hasCommand(QStringLiteral("ping")) &&
                stageLabel->text() == QStringLiteral("Stage: ready") &&
+               radioHasText(QStringLiteral("Wi-Fi: SoftAP")) &&
+               radioHasText(QStringLiteral("SSID: myssid")) &&
+               radioHasText(
+                   QStringLiteral("Security: WPA2/WPA3 transition enabled (PWE Both)")) &&
+               radioHasText(QStringLiteral("Bluetooth: not reported")) &&
                connectionLabel->text() == QStringLiteral("Connected (WSL)");
     }));
     CHECK(!startAction->isEnabled());
@@ -315,6 +337,11 @@ int main(int argc, char** argv) {
     CHECK(waitUntil([&] {
         return !fakeProcess->isActive() &&
                connectionLabel->text() == QStringLiteral("Stopped") &&
+               stageLabel->text() == QStringLiteral("Stage: -") &&
+               frameLabel->text() == QStringLiteral("Frame: -") &&
+               radioHasText(QStringLiteral("Wi-Fi: -")) &&
+               radioHasText(QStringLiteral("SSID: -")) &&
+               radioHasText(QStringLiteral("Security: -")) &&
                startAction->isEnabled() && !stopAction->isEnabled() &&
                startControl.disconnects >= 1 && startUart.disconnects >= 1;
     }));
