@@ -43,6 +43,10 @@ header { display: flex; align-items: center; gap: 16px; padding: 10px 20px; whit
 .card h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 9px; font-size: 12.5px; font-weight: 600; }
 .card h2 small { margin-left: auto; font: 10.5px var(--mono); color: var(--faint); }
 .card .note { color: var(--muted); font-size: 12px; margin: 7px 0 0; }
+.card .empty { color: var(--muted); font-size: 12px; margin: 2px 0 0; }
+.card .details { display: none; }
+body.running .card .empty { display: none; }
+body.running .card .details { display: block; }
 .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .row + .row { margin-top: 8px; }
 input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }

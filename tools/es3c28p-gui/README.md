@@ -119,21 +119,22 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   (`tools/bumble_test.py`) before Start), or `External Linux
   adapter` (passes `--ble-hci <adapter>`, default `hci0`). **Browse...** picks
   a `.img` file for the SD card; an empty Card image field uses
-  `examples/boards/lcdwiki_es3c28p/card.img` in the repo. The **Run file
-  sources** list shows each required run file (including
-  `lcdwiki_es3c28p_demo.elf`) and `card.img` as found or missing before any
-  copy. Hover a row to see its path. A missing selected card image is an
-  error; a missing repo default card image is optional.
-  **Check esp-emu** runs `wsl.exe -d <distro> -- bash -lc "command -v
-  esp-emu"` and shows the result. **Copy run files** copies `board.json`,
-  the firmware `.bin` and `.elf`, the five part `.wasm` files, and copies the
+  `examples/boards/lcdwiki_es3c28p/card.img` in the repo. The dialog has two
+  sections: **Connection** (WSL distro, run folder, card image, Bluetooth
+  settings) and **Run files**. The **Files to copy** list shows each required
+  run file (including `lcdwiki_es3c28p_demo.elf`) and `card.img` as found or
+  missing before any copy. Hover a row to see its path. A missing selected
+  card image is an error; a missing repo default card image is optional.
+  **Check and copy files** is the one action button. It copies `board.json`,
+  the firmware `.bin` and `.elf`, the five part `.wasm` files, and the
   selected card image (or the repo default when present) to the run folder as
-  `card.img`. It then checks that every copied file exists in the run folder.
-  **Copy and check** does the copy and those file checks, then runs the
-  `esp-emu` check, in one click. It walks up from the exe location until it
+  `card.img`. It then checks that every copied file exists in the run folder,
+  and runs `wsl.exe -d <distro> -- bash -lc "command -v esp-emu"`. Both
+  results show in the dialog. It walks up from the exe location until it
   finds the repo root (the folder with
   `examples/boards/lcdwiki_es3c28p/board.json`). A cold WSL start can take
-  about 6 s, so copy and check actions wait up to 20 s plus 15 s.
+  about 6 s, so the action waits up to 20 s plus 15 s. **Save** keeps the
+  settings; **Cancel** discards them.
 - **Window close**: if the local emulator is running or stopping, the window
   ignores the close request, starts or waits for the background stop, and
   closes itself when the stop finishes. The window stays responsive while
@@ -141,31 +142,38 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   position, and dock layout when it closes.
 - **Window layout**: on startup the app restores the saved window geometry and
   dock positions. Floating docks and the UART log dock return to the same
-  screen positions. If no saved layout exists, the default layout is used.
-- **Reset**: sends `reset` on the control channel.
-- **EN low / EN high**: sends `en low` (hold the chip in reset) and
-  `en high` (let it boot).
-- **Screenshot**: saves the current panel image as a PNG.
+  screen positions. If no saved layout exists, the default is **Demo
+  panels**: the screen, UART log, and Battery dock. The other docks stay
+  hidden.
+- **Reset chip**: sends `reset` on the control channel.
+- **Test tools**: a toolbar menu holds `EN low`, `EN high`, `Reset + ready`,
+  `Tap center`, and `Battery 3.6 V`. `EN low` sends `en low` (hold the chip
+  in reset) and `EN high` sends `en high` (let it boot). `Reset + ready`
+  sends `reset` and logs when the firmware prints `STAGE: ready` (15 s
+  timeout). `Tap center` sends `part touch input down:120,160`, then
+  `part touch input up` 80 ms later. `Battery 3.6 V` sends
+  `part battery input set:voltage=3.60` and reads the state. The actions are
+  disabled until the control channel connects.
+- **Save screen PNG...**: saves the current panel image as a PNG.
 - **Zoom**: Fit, 1x (240 x 320), or 2x (480 x 640). Scaling uses nearest
   neighbour, so pixels stay sharp. In landscape the sizes are 320 x 240
   and 640 x 480.
-- **Landscape**: the button under the screen toggles the view between
-  portrait (240 x 320) and landscape (320 x 240). From portrait it turns the
-  picture 90 degrees anticlockwise. Click it again to return to portrait.
-  Zoom Fit/1x/2x, mouse touch coordinates, and **Screenshot** use the shown
-  orientation; a landscape screenshot is a 320 x 240 PNG.
-- **Layout**: presets `Device only` (no docks), `Demo` (UART log and battery
-  dock), and `All` (all docks). Dock positions stay as they are. A floating
-  dock that a preset shows docks back into the main window. Selecting a
-  preset leaves Focus mode.
-- **Focus**: hides all docks. Click **Focus** again to show the docks that
-  were visible before.
-- **On top**: keeps the main window above other windows.
-- **Macros**: `Reset + ready` sends `reset` and logs when the firmware prints
-  `STAGE: ready` (15 s timeout). `Tap center` sends `part touch input
-  down:120,160`, then `part touch input up` 80 ms later. `Battery 3.6 V`
-  sends `part battery input set:voltage=3.60` and reads the state. The macro
-  buttons are disabled until the control channel connects.
+- **Rotate to landscape / Back to portrait**: the button under the screen
+  toggles the view between portrait (240 x 320) and landscape (320 x 240).
+  From portrait it turns the picture 90 degrees anticlockwise and the button
+  reads **Back to portrait**. Click it again to return to portrait. Zoom
+  Fit/1x/2x, mouse touch coordinates, and **Save screen PNG...** use the
+  shown orientation; a landscape screenshot is a 320 x 240 PNG.
+- **Layout**: presets **Screen only** (no docks), **Demo panels** (UART log
+  and Battery dock), and **All panels** (all docks). Dock positions stay as
+  they are. A floating dock that a preset shows docks back into the main
+  window. Selecting a preset leaves Focus mode.
+- **Focus mode**: hides all docks. Click **Focus mode** again to show the
+  docks that were visible before.
+- **Always on top**: keeps the main window above other windows.
+- Every toolbar control, status item, and dock control has a tooltip that
+  says what it does. Before Start, each dock shows a short note instead of
+  blank values.
 - **Mouse on the canvas**: left press sends
   `part touch input down:X,Y`, drag sends `move:X,Y`, and release sends
   `up`. Coordinates are the native 240 x 320 panel pixels.
@@ -233,7 +241,7 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   `Card root looks corrupt: non-printable file names skipped.`
   Start and Attach reset it to `-`. Stop or a UART disconnect resets it too.
   On Attach to an emulator that already booted, the dock stays at `-` and
-  shows `Press Reset to read the SD card.` until a Reset prints the SD lines
+  shows `Press Reset chip to read the SD card.` until a Reset prints the SD lines
   again.
 - **UART log dock**: shows lines from UART0. Gray `[gui]` lines are app
   messages (connection state, reset, EN, first frame, first ping, touch

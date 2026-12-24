@@ -145,9 +145,14 @@ function draw(bytes) {
 
 $("rotate").onclick = () => {
   landscape = !landscape;
+  const button = $("rotate");
   $("device").classList.toggle("landscape", landscape);
-  $("rotate").classList.toggle("on", landscape);
-  $("rotate").setAttribute("aria-pressed", String(landscape));
+  button.classList.toggle("on", landscape);
+  button.setAttribute("aria-pressed", String(landscape));
+  button.textContent = landscape ? "Back to portrait" : "Rotate to landscape";
+  button.title = landscape
+    ? "Turn the picture 90 degrees clockwise back to portrait (240 × 320)"
+    : "Turn the picture 90 degrees anticlockwise to landscape (320 × 240)";
 };
 
 $("save-png").onclick = () => {
@@ -523,6 +528,7 @@ $("start").onclick = async () => {
       }
     }, (e) => fail(String((e && e.message) || e)));
 
+    document.body.classList.add("running");
     status("running", "ok");
 
     for (const id of ["restart", "tap-center", "battery-36", "listen", "sd-pick", "battery-rest",

@@ -14,25 +14,39 @@ RadioDock::RadioDock(QWidget* parent) : QDockWidget(tr("Wi-Fi / Bluetooth"), par
     layout->setContentsMargins(4, 4, 4, 4);
     layout->setSpacing(4);
 
-    m_wifiStateLabel = new QLabel(panel);
-    m_ssidLabel = new QLabel(panel);
-    m_securityLabel = new QLabel(panel);
-    m_securityLabel->setWordWrap(true);
-    layout->addWidget(m_wifiStateLabel);
-    layout->addWidget(m_ssidLabel);
-    layout->addWidget(m_securityLabel);
+    m_emptyLabel = new QLabel(tr("Press Start to see Wi-Fi and Bluetooth state."), panel);
+    m_emptyLabel->setWordWrap(true);
+    layout->addWidget(m_emptyLabel);
 
-    m_bleBackendLabel = new QLabel(panel);
+    m_details = new QWidget(panel);
+    QVBoxLayout* detailsLayout = new QVBoxLayout(m_details);
+    detailsLayout->setContentsMargins(0, 0, 0, 0);
+    detailsLayout->setSpacing(4);
+
+    m_wifiStateLabel = new QLabel(m_details);
+    m_ssidLabel = new QLabel(m_details);
+    m_ssidLabel->setToolTip(tr("Wi-Fi network name (SSID)."));
+    m_securityLabel = new QLabel(m_details);
+    m_securityLabel->setWordWrap(true);
+    detailsLayout->addWidget(m_wifiStateLabel);
+    detailsLayout->addWidget(m_ssidLabel);
+    detailsLayout->addWidget(m_securityLabel);
+
+    m_bleBackendLabel = new QLabel(m_details);
     m_bleBackendLabel->setWordWrap(true);
-    m_bleStateLabel = new QLabel(panel);
+    m_bleBackendLabel->setToolTip(tr("Bluetooth controller backend used by the emulator."));
+    m_bleStateLabel = new QLabel(m_details);
     m_bleStateLabel->setWordWrap(true);
-    layout->addWidget(m_bleBackendLabel);
-    layout->addWidget(m_bleStateLabel);
+    m_bleStateLabel->setToolTip(tr("Bluetooth state from the firmware ELF."));
+    detailsLayout->addWidget(m_bleBackendLabel);
+    detailsLayout->addWidget(m_bleStateLabel);
 
     QLabel* note = new QLabel(
-        tr("Wi-Fi comes from Start output. BLE uses the firmware ELF."), panel);
+        tr("Wi-Fi comes from the Start output. BLE uses the firmware ELF."), m_details);
     note->setWordWrap(true);
-    layout->addWidget(note);
+    detailsLayout->addWidget(note);
+
+    layout->addWidget(m_details);
     layout->addStretch(1);
     setWidget(panel);
     reset();
@@ -59,6 +73,10 @@ void RadioDock::applyEmulatorLine(const QString& line) {
 }
 
 void RadioDock::refresh() {
+    const bool showDetails =
+        !m_bleBackend.isEmpty() || m_state.wifiSoftAp || !m_state.bleState.isEmpty();
+    m_details->setVisible(showDetails);
+    m_emptyLabel->setVisible(!showDetails);
     if (!m_state.wifiSoftAp) {
         m_wifiStateLabel->setText(tr("Wi-Fi: -"));
         m_ssidLabel->setText(tr("SSID: -"));

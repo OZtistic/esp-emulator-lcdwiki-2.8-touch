@@ -15,23 +15,27 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMenu>
 #include <QMetaObject>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTextOption>
 #include <QThread>
+#include <QToolButton>
 #include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -189,18 +193,26 @@ void MainWindow::setupUi() {
     QHBoxLayout* screenBar = new QHBoxLayout();
     screenBar->setContentsMargins(0, 6, 0, 8);
     screenBar->addStretch(1);
-    QPushButton* landscapeButton = new QPushButton(tr("Landscape"), screenStage);
+    QPushButton* landscapeButton = new QPushButton(screenStage);
     landscapeButton->setObjectName(QStringLiteral("LandscapeButton"));
     landscapeButton->setCheckable(true);
     landscapeButton->setAutoDefault(false);
     landscapeButton->setFocusPolicy(Qt::NoFocus);
-    landscapeButton->setToolTip(
-        tr("Rotate the screen 90 degrees anticlockwise (portrait to landscape). Click again for portrait."));
+    const auto updateLandscapeButton = [landscapeButton](bool on) {
+        landscapeButton->setText(on ? tr("Back to portrait") : tr("Rotate to landscape"));
+        landscapeButton->setToolTip(
+            on ? tr("Turn the picture 90 degrees clockwise back to portrait (240 x 320).")
+               : tr("Turn the picture 90 degrees anticlockwise to landscape (320 x 240)."));
+    };
+    updateLandscapeButton(false);
     screenBar->addWidget(landscapeButton);
     screenBar->addStretch(1);
     screenLayout->addLayout(screenBar);
     setCentralWidget(screenStage);
-    connect(landscapeButton, &QPushButton::toggled, m_canvas, &DisplayCanvas::setLandscape);
+    connect(landscapeButton, &QPushButton::toggled, this, [this, updateLandscapeButton](bool on) {
+        m_canvas->setLandscape(on);
+        updateLandscapeButton(on);
+    });
 
     QToolBar* toolbar = addToolBar(tr("Main"));
     toolbar->setObjectName(QStringLiteral("MainToolBar"));
@@ -209,54 +221,95 @@ void MainWindow::setupUi() {
 
     m_startAction = toolbar->addAction(tr("Start"));
     m_startAction->setObjectName(QStringLiteral("StartAction"));
+    m_startAction->setToolTip(tr("Start the emulator in WSL and connect."));
     m_stopAction = toolbar->addAction(tr("Stop"));
     m_stopAction->setObjectName(QStringLiteral("StopAction"));
-    m_attachAction = toolbar->addAction(tr("Attach..."));
+    m_stopAction->setToolTip(tr("Stop the local emulator and disconnect."));
+    toolbar->addSeparator();
     m_setupAction = toolbar->addAction(tr("Setup..."));
+    m_setupAction->setObjectName(QStringLiteral("SetupAction"));
+    m_setupAction->setToolTip(tr("Edit the WSL connection, card image, and files to copy."));
+    m_attachAction = toolbar->addAction(tr("Attach..."));
+    m_attachAction->setObjectName(QStringLiteral("AttachAction"));
+    m_attachAction->setToolTip(tr("Connect to an emulator that is already running."));
     toolbar->addSeparator();
-    m_resetAction = toolbar->addAction(tr("Reset"));
-    m_enLowAction = toolbar->addAction(tr("EN low"));
-    m_enHighAction = toolbar->addAction(tr("EN high"));
+    m_resetAction = toolbar->addAction(tr("Reset chip"));
+    m_resetAction->setObjectName(QStringLiteral("ResetChipAction"));
+    m_resetAction->setToolTip(tr("Reset the chip. The firmware starts again."));
+
+    m_enLowAction = new QAction(tr("EN low"), this);
+    m_enLowAction->setObjectName(QStringLiteral("EnLowAction"));
+    m_enLowAction->setToolTip(tr("Drive the chip enable pin low. The chip stays in reset."));
+    m_enHighAction = new QAction(tr("EN high"), this);
+    m_enHighAction->setObjectName(QStringLiteral("EnHighAction"));
+    m_enHighAction->setToolTip(tr("Drive the chip enable pin high. The chip runs."));
+    m_macroResetAction = new QAction(tr("Reset + ready"), this);
+    m_macroResetAction->setObjectName(QStringLiteral("MacroResetReadyAction"));
+    m_macroResetAction->setToolTip(tr("Reset the chip and wait for the STAGE: ready line."));
+    m_macroTapAction = new QAction(tr("Tap center"), this);
+    m_macroTapAction->setObjectName(QStringLiteral("MacroTapCenterAction"));
+    m_macroTapAction->setToolTip(tr("Send a touch tap at panel point 120, 160."));
+    m_macroBatteryAction = new QAction(tr("Battery 3.6 V"), this);
+    m_macroBatteryAction->setObjectName(QStringLiteral("MacroBatteryAction"));
+    m_macroBatteryAction->setToolTip(tr("Set the battery rest voltage to 3.60 V and read it back."));
+    QToolButton* testToolsButton = new QToolButton(toolbar);
+    testToolsButton->setObjectName(QStringLiteral("TestToolsButton"));
+    testToolsButton->setText(tr("Test tools"));
+    testToolsButton->setToolTip(tr("Chip pin and quick test actions."));
+    testToolsButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    testToolsButton->setPopupMode(QToolButton::InstantPopup);
+    testToolsButton->setFocusPolicy(Qt::NoFocus);
+    QMenu* testToolsMenu = new QMenu(testToolsButton);
+    testToolsMenu->setObjectName(QStringLiteral("TestToolsMenu"));
+    testToolsMenu->addAction(m_enLowAction);
+    testToolsMenu->addAction(m_enHighAction);
+    testToolsMenu->addSeparator();
+    testToolsMenu->addAction(m_macroResetAction);
+    testToolsMenu->addAction(m_macroTapAction);
+    testToolsMenu->addAction(m_macroBatteryAction);
+    testToolsButton->setMenu(testToolsMenu);
+    toolbar->addWidget(testToolsButton);
     toolbar->addSeparator();
-    m_screenshotAction = toolbar->addAction(tr("Screenshot"));
+
+    m_screenshotAction = toolbar->addAction(tr("Save screen PNG..."));
+    m_screenshotAction->setObjectName(QStringLiteral("ScreenshotAction"));
+    m_screenshotAction->setToolTip(
+        tr("Save the screen as a PNG image in the shown orientation."));
     toolbar->addSeparator();
-    toolbar->addWidget(new QLabel(tr(" Zoom: "), toolbar));
+    QLabel* zoomLabel = new QLabel(tr(" Zoom: "), toolbar);
+    toolbar->addWidget(zoomLabel);
     m_zoomBox = new QComboBox(toolbar);
+    m_zoomBox->setObjectName(QStringLiteral("ZoomBox"));
+    m_zoomBox->setToolTip(tr("How large to show the screen: Fit, 1x, or 2x."));
     m_zoomBox->addItem(tr("Fit"), int(DisplayCanvas::Zoom::Fit));
     m_zoomBox->addItem(QStringLiteral("1x"), int(DisplayCanvas::Zoom::One));
     m_zoomBox->addItem(QStringLiteral("2x"), int(DisplayCanvas::Zoom::Two));
     m_zoomBox->setFocusPolicy(Qt::NoFocus);
     toolbar->addWidget(m_zoomBox);
     toolbar->addSeparator();
-    toolbar->addWidget(new QLabel(tr(" Layout: "), toolbar));
+    QLabel* layoutLabel = new QLabel(tr(" Layout: "), toolbar);
+    toolbar->addWidget(layoutLabel);
     m_layoutBox = new QComboBox(toolbar);
     m_layoutBox->setObjectName(QStringLiteral("LayoutPresetBox"));
-    m_layoutBox->addItem(tr("Device only"), int(LayoutPreset::DeviceOnly));
-    m_layoutBox->addItem(tr("Demo"), int(LayoutPreset::Demo));
-    m_layoutBox->addItem(tr("All"), int(LayoutPreset::All));
-    m_layoutBox->setCurrentIndex(m_layoutBox->findData(int(LayoutPreset::All)));
+    m_layoutBox->setToolTip(
+        tr("Which panels to show: screen only, demo panels (log and battery), or all panels."));
+    m_layoutBox->addItem(tr("Screen only"), int(LayoutPreset::DeviceOnly));
+    m_layoutBox->addItem(tr("Demo panels"), int(LayoutPreset::Demo));
+    m_layoutBox->addItem(tr("All panels"), int(LayoutPreset::All));
+    m_layoutBox->setCurrentIndex(m_layoutBox->findData(int(LayoutPreset::Demo)));
     m_layoutBox->setFocusPolicy(Qt::NoFocus);
     toolbar->addWidget(m_layoutBox);
-    m_focusAction = toolbar->addAction(tr("Focus"));
+    m_focusAction = toolbar->addAction(tr("Focus mode"));
     m_focusAction->setObjectName(QStringLiteral("FocusAction"));
     m_focusAction->setCheckable(true);
-    m_focusAction->setToolTip(tr("Hide all panels; click again to show them"));
-    m_onTopAction = toolbar->addAction(tr("On top"));
+    m_focusAction->setToolTip(tr("Hide all panels so only the screen shows. Click again to show them."));
+    m_onTopAction = toolbar->addAction(tr("Always on top"));
     m_onTopAction->setObjectName(QStringLiteral("AlwaysOnTopAction"));
     m_onTopAction->setCheckable(true);
-    m_onTopAction->setToolTip(tr("Keep the window above other windows"));
-    toolbar->addSeparator();
-    m_macroResetAction = toolbar->addAction(tr("Reset + ready"));
-    m_macroResetAction->setObjectName(QStringLiteral("MacroResetReadyAction"));
-    m_macroResetAction->setToolTip(tr("Reset the chip and wait for STAGE: ready"));
-    m_macroTapAction = toolbar->addAction(tr("Tap center"));
-    m_macroTapAction->setObjectName(QStringLiteral("MacroTapCenterAction"));
-    m_macroTapAction->setToolTip(tr("Touch down at 120,160, then up"));
-    m_macroBatteryAction = toolbar->addAction(tr("Battery 3.6 V"));
-    m_macroBatteryAction->setObjectName(QStringLiteral("MacroBatteryAction"));
-    m_macroBatteryAction->setToolTip(tr("Set the battery input to 3.60 V and read it"));
+    m_onTopAction->setToolTip(tr("Keep the window above other windows."));
 
     m_log = new QPlainTextEdit(this);
+    m_log->setToolTip(tr("UART log from the firmware and the app."));
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(5000);
     // Wrap only on screen. The stored lines and saved text stay unchanged.
@@ -273,12 +326,14 @@ void MainWindow::setupUi() {
     logLayout->setSpacing(4);
     QHBoxLayout* logBar = new QHBoxLayout();
     m_pauseBox = new QCheckBox(tr("Pause log"), logPanel);
+    m_pauseBox->setToolTip(tr("Stop new firmware log lines on screen. App messages still show."));
     QPushButton* clearButton = new QPushButton(tr("Clear"), logPanel);
     clearButton->setAutoDefault(false);
+    clearButton->setToolTip(tr("Remove all log lines."));
     QPushButton* saveLogButton = new QPushButton(tr("Save..."), logPanel);
     saveLogButton->setObjectName(QStringLiteral("SaveLogButton"));
     saveLogButton->setAutoDefault(false);
-    saveLogButton->setToolTip(tr("Save the UART log to a text file"));
+    saveLogButton->setToolTip(tr("Save the UART log to a text file."));
     logBar->addWidget(m_pauseBox);
     logBar->addWidget(clearButton);
     logBar->addWidget(saveLogButton);
@@ -319,18 +374,24 @@ void MainWindow::setupUi() {
     m_connLabel = new QLabel(tr("Stopped"), this);
     m_connLabel->setObjectName(QStringLiteral("ConnectionLabel"));
     m_connLabel->setMinimumWidth(180);
+    m_connLabel->setToolTip(tr("Emulator session state. Press Start to launch the emulator."));
     m_stageLabel = new QLabel(tr("Stage: -"), this);
     m_stageLabel->setObjectName(QStringLiteral("StageLabel"));
     m_stageLabel->setMinimumWidth(120);
+    m_stageLabel->setToolTip(tr("Last STAGE line from the firmware, for example Stage: ready."));
     m_touchLabel = new QLabel(tr("Panel: -"), this);
     m_touchLabel->setMinimumWidth(100);
-    m_touchLatencyLabel = new QLabel(tr("Touch->log: -"), this);
-    m_touchLatencyLabel->setMinimumWidth(120);
+    m_touchLabel->setToolTip(tr("Last touch point on the panel, in panel pixels (240 x 320)."));
+    m_touchLatencyLabel = new QLabel(tr("Touch to log: -"), this);
+    m_touchLatencyLabel->setMinimumWidth(130);
+    m_touchLatencyLabel->setToolTip(tr("Time from a touch to the firmware TOUCH log line."));
     m_pingLabel = new QLabel(tr("Ping: -"), this);
     m_pingLabel->setMinimumWidth(90);
+    m_pingLabel->setToolTip(tr("Round-trip time for a control link ping reply."));
     m_frameLabel = new QLabel(tr("Frame: -"), this);
     m_frameLabel->setObjectName(QStringLiteral("FrameLabel"));
     m_frameLabel->setMinimumWidth(170);
+    m_frameLabel->setToolTip(tr("Time and row count of the last screen frame."));
 
     statusBar()->addWidget(m_connLabel, 1);
     statusBar()->addPermanentWidget(m_stageLabel);
@@ -363,6 +424,10 @@ void MainWindow::setupUi() {
     connect(m_canvas, &DisplayCanvas::touchUp, this, &MainWindow::onTouchUp);
     connect(m_canvas, &DisplayCanvas::hoverPosition, this, &MainWindow::onHoverPosition);
 
+    // A calm start view: the screen, UART log, and Battery dock. A saved
+    // window layout still wins when the window restores its state.
+    applyLayoutPreset(LayoutPreset::Demo);
+
     // Wide enough for the full toolbar; narrower windows show the overflow chevron.
     resize(1020, 800);
     resizeDocks({m_logDock}, {200}, Qt::Vertical);
@@ -378,8 +443,30 @@ void MainWindow::restoreWindowLayout() {
     }
     const QByteArray dockState =
         store.value(QStringLiteral("window/dockState")).toByteArray();
-    if (!dockState.isEmpty()) {
-        restoreState(dockState);
+    if (!dockState.isEmpty() && restoreState(dockState) && m_layoutBox) {
+        const bool logShown = m_logDock && !m_logDock->isHidden();
+        const bool batteryShown = m_batteryDock && !m_batteryDock->isHidden();
+        int visibleCount = logShown ? 1 : 0;
+        visibleCount += batteryShown ? 1 : 0;
+        QDockWidget* extraDocks[] = {m_sdDock, m_ledDock, m_audioDock, m_radioDock};
+        for (QDockWidget* dock : extraDocks) {
+            if (dock && !dock->isHidden()) {
+                ++visibleCount;
+            }
+        }
+        int preset = -1;
+        if (visibleCount == 0) {
+            preset = int(LayoutPreset::DeviceOnly);
+        } else if (visibleCount == 6) {
+            preset = int(LayoutPreset::All);
+        } else if (visibleCount == 2 && logShown && batteryShown) {
+            preset = int(LayoutPreset::Demo);
+        }
+        const int index = preset < 0 ? -1 : m_layoutBox->findData(preset);
+        if (index >= 0) {
+            const QSignalBlocker blocker(m_layoutBox);
+            m_layoutBox->setCurrentIndex(index);
+        }
     }
 }
 
@@ -547,7 +634,7 @@ void MainWindow::updateConnectionLabel() {
 void MainWindow::resetRunLabels() {
     m_stageLabel->setText(tr("Stage: -"));
     m_touchLabel->setText(tr("Panel: -"));
-    m_touchLatencyLabel->setText(tr("Touch->log: -"));
+    m_touchLatencyLabel->setText(tr("Touch to log: -"));
     m_pingLabel->setText(tr("Ping: -"));
     m_frameLabel->setText(tr("Frame: -"));
 }
@@ -714,22 +801,33 @@ void MainWindow::onStopClicked() {
 void MainWindow::onAttachClicked() {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Attach to running emulator"));
-    QFormLayout* layout = new QFormLayout(&dialog);
+    QVBoxLayout* dialogLayout = new QVBoxLayout(&dialog);
+    QLabel* help = new QLabel(
+        tr("Connect to an emulator that is already running. Keep the default ports "
+           "when it runs on this computer."),
+        &dialog);
+    help->setWordWrap(true);
+    dialogLayout->addWidget(help);
+    QFormLayout* layout = new QFormLayout();
+    dialogLayout->addLayout(layout);
     QLineEdit* hostEdit = new QLineEdit(m_settings.host, &dialog);
+    hostEdit->setToolTip(tr("Host name or IP address of the running emulator."));
     QSpinBox* uartSpin = new QSpinBox(&dialog);
+    uartSpin->setToolTip(tr("TCP port for the firmware log text (default 5555)."));
     QSpinBox* controlSpin = new QSpinBox(&dialog);
+    controlSpin->setToolTip(tr("TCP port for emulator control commands (default 5556)."));
     uartSpin->setRange(1, 65535);
     controlSpin->setRange(1, 65535);
     uartSpin->setValue(m_settings.uartPort);
     controlSpin->setValue(m_settings.controlPort);
     layout->addRow(tr("Host"), hostEdit);
-    layout->addRow(tr("UART TCP port"), uartSpin);
-    layout->addRow(tr("Control TCP port"), controlSpin);
+    layout->addRow(tr("UART log port"), uartSpin);
+    layout->addRow(tr("Control port"), controlSpin);
     QDialogButtonBox* buttons =
         new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addRow(buttons);
+    dialogLayout->addWidget(buttons);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
@@ -760,26 +858,36 @@ void MainWindow::attachToHost(const QString& host, quint16 uartPort, quint16 con
 void MainWindow::onSetupClicked() {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Emulator setup"));
-    dialog.resize(660, 650);
-    QFormLayout* layout = new QFormLayout(&dialog);
-    QLineEdit* distroEdit = new QLineEdit(m_settings.wslDistro, &dialog);
-    QLineEdit* folderEdit = new QLineEdit(m_settings.runFolder, &dialog);
-    QLineEdit* cardEdit = new QLineEdit(m_settings.cardImage, &dialog);
-    cardEdit->setPlaceholderText(tr("Default: repo card.img"));
-    QComboBox* bleCombo = new QComboBox(&dialog);
+    dialog.resize(680, 740);
+    QVBoxLayout* rootLayout = new QVBoxLayout(&dialog);
+
+    QGroupBox* connectionBox = new QGroupBox(tr("Connection"), &dialog);
+    QFormLayout* connectionLayout = new QFormLayout(connectionBox);
+    QLineEdit* distroEdit = new QLineEdit(m_settings.wslDistro, connectionBox);
+    distroEdit->setToolTip(tr("Name of the WSL distribution that runs esp-emu, for example Debian."));
+    QLineEdit* folderEdit = new QLineEdit(m_settings.runFolder, connectionBox);
+    folderEdit->setToolTip(tr("Folder in WSL where Start copies and runs the files."));
+    QLineEdit* cardEdit = new QLineEdit(m_settings.cardImage, connectionBox);
+    cardEdit->setPlaceholderText(tr("Optional: repo card.img"));
+    cardEdit->setToolTip(tr("Optional FAT card image. Leave empty to use the repo card.img."));
+    QComboBox* bleCombo = new QComboBox(connectionBox);
+    bleCombo->setToolTip(tr("Bluetooth controller backend used by the emulator."));
     bleCombo->addItem(tr("Built-in virtual controller"), int(BleController::Builtin));
     bleCombo->addItem(tr("External controller (TCP)"), int(BleController::ExternalTcp));
     bleCombo->addItem(tr("External Linux adapter"), int(BleController::ExternalAdapter));
     const int bleIndex = bleCombo->findData(int(m_settings.bleController));
     bleCombo->setCurrentIndex(bleIndex >= 0 ? bleIndex : 0);
-    QLineEdit* bleHostEdit = new QLineEdit(m_settings.bleHost, &dialog);
+    QLineEdit* bleHostEdit = new QLineEdit(m_settings.bleHost, connectionBox);
     bleHostEdit->setPlaceholderText(QStringLiteral("127.0.0.1"));
-    QSpinBox* blePortSpin = new QSpinBox(&dialog);
+    bleHostEdit->setToolTip(tr("Host name or IP address of the external Bluetooth controller."));
+    QSpinBox* blePortSpin = new QSpinBox(connectionBox);
     blePortSpin->setRange(1, 65535);
     blePortSpin->setValue(m_settings.blePort == 0 ? 9544 : m_settings.blePort);
-    QLineEdit* bleAdapterEdit = new QLineEdit(m_settings.bleAdapter, &dialog);
+    blePortSpin->setToolTip(tr("TCP port of the external Bluetooth controller."));
+    QLineEdit* bleAdapterEdit = new QLineEdit(m_settings.bleAdapter, connectionBox);
     bleAdapterEdit->setPlaceholderText(QStringLiteral("hci0"));
-    QWidget* bleTcpRow = new QWidget(&dialog);
+    bleAdapterEdit->setToolTip(tr("Linux adapter name for the external Bluetooth adapter."));
+    QWidget* bleTcpRow = new QWidget(connectionBox);
     QHBoxLayout* bleTcpLayout = new QHBoxLayout(bleTcpRow);
     bleTcpLayout->setContentsMargins(0, 0, 0, 0);
     bleTcpLayout->addWidget(bleHostEdit, 1);
@@ -793,50 +901,58 @@ void MainWindow::onSetupClicked() {
     connect(bleCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog,
             [&](int) { updateBleFields(); });
     updateBleFields();
-    QPushButton* cardBrowse = new QPushButton(tr("Browse..."), &dialog);
+    QPushButton* cardBrowse = new QPushButton(tr("Browse..."), connectionBox);
     cardBrowse->setAutoDefault(false);
-    QWidget* cardRow = new QWidget(&dialog);
+    cardBrowse->setToolTip(tr("Choose a FAT card image file."));
+    QWidget* cardRow = new QWidget(connectionBox);
     QHBoxLayout* cardLayout = new QHBoxLayout(cardRow);
     cardLayout->setContentsMargins(0, 0, 0, 0);
     cardLayout->addWidget(cardEdit, 1);
     cardLayout->addWidget(cardBrowse);
-    layout->addRow(tr("WSL distro"), distroEdit);
-    layout->addRow(tr("Run folder"), folderEdit);
-    layout->addRow(tr("Card image"), cardRow);
-    layout->addRow(tr("BLE controller"), bleCombo);
-    layout->addRow(tr("BLE TCP host:port"), bleTcpRow);
-    layout->addRow(tr("BLE adapter"), bleAdapterEdit);
+    connectionLayout->addRow(tr("WSL distro"), distroEdit);
+    connectionLayout->addRow(tr("Run folder"), folderEdit);
+    connectionLayout->addRow(tr("Card image"), cardRow);
+    connectionLayout->addRow(tr("Bluetooth controller"), bleCombo);
+    connectionLayout->addRow(tr("Bluetooth TCP host:port"), bleTcpRow);
+    connectionLayout->addRow(tr("Bluetooth adapter"), bleAdapterEdit);
+    rootLayout->addWidget(connectionBox);
 
-    QListWidget* fileList = new QListWidget(&dialog);
+    QGroupBox* filesBox = new QGroupBox(tr("Run files"), &dialog);
+    QVBoxLayout* filesLayout = new QVBoxLayout(filesBox);
+    QLabel* filesLabel = new QLabel(tr("Files to copy"), filesBox);
+    filesLayout->addWidget(filesLabel);
+    QListWidget* fileList = new QListWidget(filesBox);
     fileList->setSelectionMode(QAbstractItemView::NoSelection);
     fileList->setFocusPolicy(Qt::NoFocus);
     fileList->setMaximumHeight(190);
-    QLabel* fileSummary = new QLabel(&dialog);
+    fileList->setToolTip(tr("Source files for the run folder. Hover a row to see its path."));
+    filesLayout->addWidget(fileList);
+    QLabel* fileSummary = new QLabel(filesBox);
     fileSummary->setWordWrap(true);
-    layout->addRow(new QLabel(tr("Run file sources"), &dialog));
-    layout->addRow(fileList);
-    layout->addRow(fileSummary);
+    filesLayout->addWidget(fileSummary);
 
-    QLabel* status = new QLabel(tr("Check esp-emu and copy run files before Start."), &dialog);
+    QLabel* status = new QLabel(
+        tr("Press Check and copy files to check esp-emu and fill the run folder before Start."),
+        filesBox);
     status->setWordWrap(true);
-    QPushButton* checkButton = new QPushButton(tr("Check esp-emu"), &dialog);
-    QPushButton* copyButton = new QPushButton(tr("Copy run files"), &dialog);
-    QPushButton* copyCheckButton = new QPushButton(tr("Copy and check"), &dialog);
-    checkButton->setAutoDefault(false);
-    copyButton->setAutoDefault(false);
+    status->setToolTip(tr("Result of the last file check and copy."));
+    QPushButton* copyCheckButton = new QPushButton(tr("Check and copy files"), filesBox);
+    copyCheckButton->setObjectName(QStringLiteral("SetupCheckAndCopyButton"));
     copyCheckButton->setAutoDefault(false);
-    QHBoxLayout* actions = new QHBoxLayout();
-    actions->addWidget(checkButton);
-    actions->addWidget(copyButton);
-    actions->addWidget(copyCheckButton);
-    actions->addStretch(1);
-    layout->addRow(actions);
-    layout->addRow(status);
+    copyCheckButton->setToolTip(
+        tr("Copy the run files to the run folder, then check that esp-emu is installed in WSL."));
+    QHBoxLayout* actionRow = new QHBoxLayout();
+    actionRow->addWidget(copyCheckButton);
+    actionRow->addStretch(1);
+    filesLayout->addLayout(actionRow);
+    filesLayout->addWidget(status);
+    rootLayout->addWidget(filesBox);
+    rootLayout->addStretch(1);
     QDialogButtonBox* buttons =
-        new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addRow(buttons);
+    rootLayout->addWidget(buttons);
 
     connect(cardBrowse, &QPushButton::clicked, &dialog, [&] {
         QString startDir = QDir(findRepoRoot())
@@ -903,17 +1019,7 @@ void MainWindow::onSetupClicked() {
     updateFileChecklist();
     connect(cardEdit, &QLineEdit::textChanged, &dialog, [&] { updateFileChecklist(); });
 
-    connect(checkButton, &QPushButton::clicked, &dialog, [&] {
-        const QString distro = distroEdit->text().trimmed();
-        if (distro.isEmpty()) {
-            status->setText(tr("Enter a WSL distro."));
-        } else if (checkEspEmu(distro)) {
-            status->setText(tr("esp-emu found in WSL distro '%1'.").arg(distro));
-        } else {
-            status->setText(tr("esp-emu not found in WSL distro '%1'.").arg(distro));
-        }
-    });
-    const auto copyRunFiles = [&](bool checkAfterCopy) {
+    const auto checkAndCopy = [&]() {
         updateFileChecklist();
         const QString distro = distroEdit->text().trimmed();
         const QString runFolder = folderEdit->text().trimmed();
@@ -969,16 +1075,13 @@ void MainWindow::onSetupClicked() {
                        tr("Not copied (missing): %1.")
                            .arg(optionalMissing.join(QStringLiteral(", ")));
         }
-        if (checkAfterCopy) {
-            const bool found = checkEspEmu(distro);
-            message += QLatin1Char(' ') +
-                       (found ? tr("esp-emu found in WSL distro '%1'.").arg(distro)
-                              : tr("esp-emu not found in WSL distro '%1'.").arg(distro));
-        }
+        const bool found = checkEspEmu(distro);
+        message += QLatin1Char('\n') +
+                   (found ? tr("esp-emu found in WSL distro '%1'.").arg(distro)
+                          : tr("esp-emu not found in WSL distro '%1'.").arg(distro));
         status->setText(message);
     };
-    connect(copyButton, &QPushButton::clicked, &dialog, [&] { copyRunFiles(false); });
-    connect(copyCheckButton, &QPushButton::clicked, &dialog, [&] { copyRunFiles(true); });
+    connect(copyCheckButton, &QPushButton::clicked, &dialog, [&] { checkAndCopy(); });
 
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -1373,7 +1476,7 @@ void MainWindow::onUartLine(const QString& line) {
     if (line.startsWith(QStringLiteral("TOUCH: x=")) && m_touchPending &&
         m_touchTimer.isValid() && m_touchTimer.elapsed() < 5000) {
         const double ms = double(m_touchTimer.nsecsElapsed()) / 1.0e6;
-        m_touchLatencyLabel->setText(tr("Touch->log: %1 ms").arg(ms, 0, 'f', 1));
+        m_touchLatencyLabel->setText(tr("Touch to log: %1 ms").arg(ms, 0, 'f', 1));
         appendLogLine(QStringLiteral("[gui] touch to firmware log: %1 ms").arg(ms, 0, 'f', 1),
                       true);
         m_touchPending = false;

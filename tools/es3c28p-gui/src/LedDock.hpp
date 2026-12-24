@@ -5,6 +5,7 @@
 #include "LedState.hpp"
 
 class QLabel;
+class QWidget;
 
 // WS2812 LED state from the firmware: frames, pixels, and color.
 class LedDock : public QDockWidget {
@@ -23,4 +24,6 @@ private:
     QLabel* m_colorLabel = nullptr;
     QLabel* m_framesLabel = nullptr;
     QLabel* m_pixelsLabel = nullptr;
+    QLabel* m_emptyLabel = nullptr;
+    QWidget* m_details = nullptr;
 };

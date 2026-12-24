@@ -22,22 +22,35 @@ BatteryDock::BatteryDock(QWidget* parent) : QDockWidget(tr("Battery"), parent) {
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(6);
 
-    m_batteryLabel = new QLabel(tr("Battery: -"), panel);
-    m_adcLabel = new QLabel(tr("ADC: -"), panel);
-    m_dropLabel = new QLabel(tr("Drop: -"), panel);
-    m_setLabel = new QLabel(panel);
+    m_emptyLabel = new QLabel(tr("Press Start to see the battery values and set the load."), panel);
+    m_emptyLabel->setWordWrap(true);
+    layout->addWidget(m_emptyLabel);
+
+    m_details = new QWidget(panel);
+    QVBoxLayout* detailsLayout = new QVBoxLayout(m_details);
+    detailsLayout->setContentsMargins(0, 0, 0, 0);
+    detailsLayout->setSpacing(6);
+
+    m_batteryLabel = new QLabel(tr("Battery: -"), m_details);
+    m_batteryLabel->setToolTip(tr("Battery terminal voltage with the load applied."));
+    m_adcLabel = new QLabel(tr("ADC: -"), m_details);
+    m_adcLabel->setToolTip(tr("Voltage on the ADC pin. The divider gives half the cell voltage."));
+    m_dropLabel = new QLabel(tr("Drop: -"), m_details);
+    m_dropLabel->setToolTip(tr("Voltage drop across the internal resistance."));
+    m_setLabel = new QLabel(m_details);
+    m_setLabel->setToolTip(tr("Cell rest voltage with no load."));
     QHBoxLayout* readingRow = new QHBoxLayout();
     readingRow->addWidget(m_batteryLabel);
     readingRow->addStretch(1);
     readingRow->addWidget(m_adcLabel);
-    layout->addLayout(readingRow);
+    detailsLayout->addLayout(readingRow);
     QHBoxLayout* dropRow = new QHBoxLayout();
     dropRow->addWidget(m_dropLabel);
     dropRow->addStretch(1);
     dropRow->addWidget(m_setLabel);
-    layout->addLayout(dropRow);
+    detailsLayout->addLayout(dropRow);
 
-    m_slider = new QSlider(Qt::Horizontal, panel);
+    m_slider = new QSlider(Qt::Horizontal, m_details);
     m_slider->setObjectName(QStringLiteral("BatteryVoltageSlider"));
     m_slider->setRange(kMinMv, kMaxMv);
     m_slider->setSingleStep(10);
@@ -45,24 +58,27 @@ BatteryDock::BatteryDock(QWidget* parent) : QDockWidget(tr("Battery"), parent) {
     m_slider->setValue(kDefaultMv);
     m_slider->setTickPosition(QSlider::TicksBelow);
     m_slider->setTickInterval(200);
-    m_slider->setToolTip(tr("Cell rest voltage (3.00 to 4.20 V)"));
-    layout->addWidget(m_slider);
+    m_slider->setToolTip(tr("Cell rest voltage (3.00 to 4.20 V)."));
+    detailsLayout->addWidget(m_slider);
 
     QHBoxLayout* presets = new QHBoxLayout();
-    m_idleButton = new QPushButton(tr("Idle 40 mA"), panel);
+    m_idleButton = new QPushButton(tr("Idle 40 mA"), m_details);
     m_idleButton->setObjectName(QStringLiteral("BatteryIdleButton"));
     m_idleButton->setAutoDefault(false);
-    m_wifiButton = new QPushButton(tr("Wi-Fi TX 355 mA"), panel);
+    m_idleButton->setToolTip(tr("Set the load to 40 mA, like the board at idle."));
+    m_wifiButton = new QPushButton(tr("Wi-Fi TX 355 mA"), m_details);
     m_wifiButton->setObjectName(QStringLiteral("BatteryWifiTxButton"));
     m_wifiButton->setAutoDefault(false);
+    m_wifiButton->setToolTip(tr("Set the load to 355 mA, like Wi-Fi transmit current."));
     presets->addWidget(m_idleButton);
     presets->addWidget(m_wifiButton);
-    layout->addLayout(presets);
+    detailsLayout->addLayout(presets);
 
-    m_loadLabel = new QLabel(panel);
-    layout->addWidget(m_loadLabel);
+    m_loadLabel = new QLabel(m_details);
+    m_loadLabel->setToolTip(tr("Load current drawn from the battery."));
+    detailsLayout->addWidget(m_loadLabel);
 
-    m_loadSlider = new QSlider(Qt::Horizontal, panel);
+    m_loadSlider = new QSlider(Qt::Horizontal, m_details);
     m_loadSlider->setObjectName(QStringLiteral("BatteryLoadSlider"));
     m_loadSlider->setRange(0, kMaxLoadMa);
     m_loadSlider->setSingleStep(5);
@@ -70,27 +86,34 @@ BatteryDock::BatteryDock(QWidget* parent) : QDockWidget(tr("Battery"), parent) {
     m_loadSlider->setValue(0);
     m_loadSlider->setTickPosition(QSlider::TicksBelow);
     m_loadSlider->setTickInterval(100);
-    m_loadSlider->setToolTip(tr("Load current (0 to 400 mA)"));
-    layout->addWidget(m_loadSlider);
+    m_loadSlider->setToolTip(tr("Load current (0 to 400 mA)."));
+    detailsLayout->addWidget(m_loadSlider);
 
     QHBoxLayout* resistanceRow = new QHBoxLayout();
-    resistanceRow->addWidget(new QLabel(tr("Internal resistance"), panel));
+    QLabel* resistanceLabel = new QLabel(tr("Internal resistance"), m_details);
+    resistanceLabel->setToolTip(tr("Internal cell resistance used for the load voltage drop."));
+    resistanceRow->addWidget(resistanceLabel);
     resistanceRow->addStretch(1);
-    m_resistanceBox = new QSpinBox(panel);
+    m_resistanceBox = new QSpinBox(m_details);
     m_resistanceBox->setObjectName(QStringLiteral("BatteryResistanceBox"));
     m_resistanceBox->setRange(0, kMaxResistanceMohm);
     m_resistanceBox->setSingleStep(10);
     m_resistanceBox->setValue(kDefaultResistanceMohm);
     m_resistanceBox->setSuffix(tr(" mOhm"));
+    m_resistanceBox->setToolTip(tr("Internal cell resistance (0 to 500 mOhm)."));
     resistanceRow->addWidget(m_resistanceBox);
-    layout->addLayout(resistanceRow);
+    detailsLayout->addLayout(resistanceRow);
 
-    layout->addWidget(new QLabel(tr("Recent samples (battery / ADC)"), panel));
-    m_samples = new QListWidget(panel);
+    QLabel* samplesLabel = new QLabel(tr("Recent samples (battery / ADC)"), m_details);
+    detailsLayout->addWidget(samplesLabel);
+    m_samples = new QListWidget(m_details);
     m_samples->setMaximumHeight(110);
     m_samples->setFocusPolicy(Qt::NoFocus);
     m_samples->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    layout->addWidget(m_samples);
+    m_samples->setToolTip(tr("Recent battery and ADC pin voltage samples, newest first."));
+    detailsLayout->addWidget(m_samples);
+
+    layout->addWidget(m_details);
     layout->addStretch(1);
     setWidget(panel);
 
@@ -142,6 +165,8 @@ void BatteryDock::onSliderChanged(int mv) {
 }
 
 void BatteryDock::setConnected(bool connected) {
+    m_details->setVisible(connected);
+    m_emptyLabel->setVisible(!connected);
     m_slider->setEnabled(connected);
     m_loadSlider->setEnabled(connected);
     m_resistanceBox->setEnabled(connected);

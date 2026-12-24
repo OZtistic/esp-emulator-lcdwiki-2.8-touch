@@ -18,44 +18,54 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(6);
 
-    m_stateLabel = new QLabel(panel);
-    m_levelLabel = new QLabel(panel);
-    m_volumeLabel = new QLabel(panel);
-    m_mutedLabel = new QLabel(panel);
-    m_amplifierLabel = new QLabel(panel);
-    m_playLabel = new QLabel(panel);
-    m_recordLabel = new QLabel(panel);
-    m_micLabel = new QLabel(panel);
-    m_toneLabel = new QLabel(panel);
-    layout->addWidget(m_stateLabel);
-    layout->addWidget(m_levelLabel);
-    layout->addWidget(m_volumeLabel);
-    layout->addWidget(m_mutedLabel);
-    layout->addWidget(m_amplifierLabel);
-    layout->addWidget(m_playLabel);
-    layout->addWidget(m_recordLabel);
-    layout->addWidget(m_micLabel);
-    layout->addWidget(m_toneLabel);
+    m_emptyLabel = new QLabel(tr("Press Start to see the sound values."), panel);
+    m_emptyLabel->setWordWrap(true);
+    layout->addWidget(m_emptyLabel);
 
-    m_liveLabel = new QLabel(panel);
+    m_details = new QWidget(panel);
+    QVBoxLayout* detailsLayout = new QVBoxLayout(m_details);
+    detailsLayout->setContentsMargins(0, 0, 0, 0);
+    detailsLayout->setSpacing(6);
+
+    const auto addLabel = [this, detailsLayout](QLabel*& field) {
+        field = new QLabel(m_details);
+        detailsLayout->addWidget(field);
+    };
+    addLabel(m_stateLabel);
+    addLabel(m_levelLabel);
+    addLabel(m_volumeLabel);
+    addLabel(m_mutedLabel);
+    addLabel(m_amplifierLabel);
+    addLabel(m_playLabel);
+    addLabel(m_recordLabel);
+    addLabel(m_micLabel);
+    addLabel(m_toneLabel);
+    m_levelLabel->setToolTip(tr("Output level in dBFS (decibels below full scale)."));
+    m_micLabel->setToolTip(tr("Microphone state. The demo starts with the microphone muted."));
+
+    m_liveLabel = new QLabel(m_details);
     m_liveLabel->setWordWrap(true);
-    layout->addWidget(m_liveLabel);
+    m_liveLabel->setToolTip(tr("State of sound playback on this computer."));
+    detailsLayout->addWidget(m_liveLabel);
 
-    m_micButton = new QPushButton(tr("Mute microphone"), panel);
-    m_micButton->setToolTip(tr("Mute or unmute the microphone (ES8311 ADC serial output)"));
-    layout->addWidget(m_micButton);
+    m_micButton = new QPushButton(tr("Mute microphone"), m_details);
+    m_micButton->setToolTip(tr("Mute or unmute the microphone (ES8311 ADC serial output)."));
+    detailsLayout->addWidget(m_micButton);
 
     QHBoxLayout* toneRow = new QHBoxLayout();
-    toneRow->addWidget(new QLabel(tr("Test tone"), panel));
-    m_toneBox = new QSpinBox(panel);
+    QLabel* toneLabel = new QLabel(tr("Test tone"), m_details);
+    toneRow->addWidget(toneLabel);
+    m_toneBox = new QSpinBox(m_details);
     m_toneBox->setRange(0, 8000);
     m_toneBox->setSingleStep(10);
     m_toneBox->setSuffix(QStringLiteral(" Hz"));
     m_toneBox->setSpecialValueText(tr("Off"));
     m_toneBox->setKeyboardTracking(false);
-    m_toneBox->setToolTip(tr("Microphone test tone (0 = off, up to 8000 Hz; blocked while muted)"));
+    m_toneBox->setToolTip(tr("Microphone test tone (0 = off, up to 8000 Hz; blocked while muted)."));
     toneRow->addWidget(m_toneBox, 1);
-    layout->addLayout(toneRow);
+    detailsLayout->addLayout(toneRow);
+
+    layout->addWidget(m_details);
     layout->addStretch(1);
     setWidget(panel);
 
@@ -76,6 +86,8 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
 void AudioDock::reset() {
     m_connected = false;
     m_micMuted = false;
+    m_details->setVisible(false);
+    m_emptyLabel->setVisible(true);
     m_micButton->setEnabled(false);
     m_micButton->setText(tr("Mute microphone"));
     m_toneBox->setEnabled(false);
@@ -106,6 +118,8 @@ void AudioDock::setConnected(bool connected) {
 }
 
 void AudioDock::setState(const AudioState& state) {
+    m_details->setVisible(true);
+    m_emptyLabel->setVisible(false);
     m_stateLabel->setText(state.playing ? tr("State: playing") : tr("State: silent"));
     m_levelLabel->setText(tr("Level: %1 dBFS").arg(state.levelDbfs));
     m_volumeLabel->setText(

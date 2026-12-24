@@ -14,6 +14,7 @@ constexpr int kMoveMinGapMs = 10;
 
 DisplayCanvas::DisplayCanvas(QWidget* parent) : QWidget(parent) {
     setMinimumSize(240, 320);
+    setToolTip(tr("Click or drag on the screen to touch the panel (native 240 x 320 pixels)."));
     setAttribute(Qt::WA_OpaquePaintEvent, true);
     setFocusPolicy(Qt::ClickFocus);
     m_moveFlushTimer.setSingleShot(true);
@@ -169,7 +170,7 @@ void DisplayCanvas::paintEvent(QPaintEvent* event) {
             if (!m_store.hasFrame()) {
                 painter.setPen(QColor(130, 130, 135));
                 painter.drawText(panel.toRect(), Qt::AlignCenter,
-                                 tr("Waiting for display data"));
+                                 tr("Press Start to run the demo"));
             }
         }
     }

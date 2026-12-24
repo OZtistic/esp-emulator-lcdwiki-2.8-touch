@@ -8,12 +8,10 @@
 <header>
   <div class="brand">ESP-<span>ES3C28P</span></div>
   <div class="tag">ESP32-S3 firmware, unchanged, running in this tab</div>
-  <button class="btn" id="start" title="Start the firmware and the five parts">Start</button>
-  <button class="btn" id="restart" disabled title="A chip reset, as the EN button">Restart</button>
-  <button class="btn" id="tap-center" disabled title="Touch the middle of the screen (120, 160)">Tap center</button>
-  <button class="btn" id="battery-36" disabled title="Set the battery rest voltage to 3.60 V">Battery 3.6 V</button>
-  <span class="pill"><i class="dot" id="status-dot"></i><b id="status">idle</b></span>
-  <span class="pill">screen <b id="fps">–</b></span>
+  <button class="btn" id="start" title="Start the firmware and the five virtual parts">Start</button>
+  <button class="btn" id="restart" disabled title="Reset the chip, like a power-on reset">Reset chip</button>
+  <span class="pill" title="Current demo state"><i class="dot" id="status-dot"></i><b id="status">idle</b></span>
+  <span class="pill" title="Frames per second drawn on the screen">screen <b id="fps">–</b></span>
 </header>
 
 <main id="stage">
@@ -22,66 +20,76 @@
   <div class="col" id="left">
     <section class="card" data-wire="codec">
       <h2>Speaker <small>ES8311 · I2S · 0x18</small></h2>
-      <div class="row">
-        <button class="btn" id="listen" disabled title="Play the codec output on this computer">Listen</button>
-        <div class="meter"><i id="level"></i></div>
-        <span class="val" id="level-val">–</span>
-      </div>
-      <p class="note" id="speaker-note">Silent until the firmware plays something.</p>
-      <p class="note" id="mic-note">Microphone: waiting for codec state.</p>
-      <div class="row">
-        <button class="btn small" id="mic-mute" disabled title="Mute or unmute the microphone (ES8311 ADC serial output)">Mute microphone</button>
+      <p class="empty">Press Start to run the demo.</p>
+      <div class="details">
+        <div class="row">
+          <button class="btn" id="listen" disabled title="Play the codec output on this computer">Listen</button>
+          <div class="meter"><i id="level"></i></div>
+          <span class="val" id="level-val">–</span>
+        </div>
+        <p class="note" id="speaker-note">Silent until the firmware plays something.</p>
+        <p class="note" id="mic-note">Microphone: waiting for codec state.</p>
+        <div class="row">
+          <button class="btn small" id="mic-mute" disabled title="Mute or unmute the microphone (ES8311 ADC serial output)">Mute microphone</button>
+        </div>
       </div>
     </section>
 
     <section class="card" data-wire="led">
       <h2>LED <small>WS2812 · GPIO 42</small></h2>
-      <div class="row">
-        <span class="swatch" id="led-swatch"></span>
-        <span class="hex" id="led-hex">Color: -</span>
+      <p class="empty">Press Start to run the demo.</p>
+      <div class="details">
+        <div class="row">
+          <span class="swatch" id="led-swatch" title="Latest LED color"></span>
+          <span class="hex" id="led-hex" title="Latest LED color as #rrggbb">Color: -</span>
+        </div>
+        <p class="note" id="led-note" title="LED state, frame count, and pixel count">State: - · Frames: - · Pixels: -</p>
       </div>
-      <p class="note" id="led-note">State: - · Frames: - · Pixels: -</p>
     </section>
 
     <section class="card" data-wire="battery">
       <h2>Battery <small>ADC · GPIO 9</small></h2>
-      <div class="row">
-        <span class="lbl">Rest</span>
-        <input type="range" id="battery-rest" min="3000" max="4200" step="10" value="3700" disabled
-               title="Cell rest voltage (3.00 to 4.20 V)">
+      <p class="empty">Press Start to run the demo.</p>
+      <div class="details">
+        <div class="row">
+          <span class="lbl">Rest</span>
+          <input type="range" id="battery-rest" min="3000" max="4200" step="10" value="3700" disabled
+                 title="Cell rest voltage (3.00 to 4.20 V)">
+        </div>
+        <div class="row">
+          <button class="btn small" id="battery-idle" disabled title="Set the load to 40 mA, like the board at idle">Idle 40 mA</button>
+          <button class="btn small" id="battery-wifi" disabled title="Set the load to 355 mA, like Wi-Fi transmit current">Wi-Fi TX 355 mA</button>
+          <button class="btn small" id="battery-36" disabled title="Set the cell rest voltage to 3.60 V and read it back">Battery 3.6 V</button>
+        </div>
+        <div class="row">
+          <span class="lbl">Load</span>
+          <input type="range" id="battery-load" min="0" max="400" step="5" value="0" disabled
+                 title="Load current (0 to 400 mA)">
+          <span class="val" id="battery-load-val">0 mA</span>
+        </div>
+        <div class="row">
+          <span class="lbl">Internal resistance</span>
+          <input type="range" id="battery-res" min="0" max="500" step="10" value="150" disabled
+                 title="Internal resistance (0 to 500 mOhm)">
+          <span class="val" id="battery-res-val">150 mOhm</span>
+        </div>
+        <div class="read">
+          <span id="battery-val" title="Battery terminal voltage with the load applied">Battery: -</span>
+          <span id="adc-val" title="Voltage on the ADC pin. The divider gives half the cell voltage.">ADC: -</span>
+          <span id="drop-val" title="Voltage drop across the internal resistance">Drop: -</span>
+          <span id="rest-val" class="wide" title="Cell rest voltage with no load">Rest: 3.70 V (3700 mV)</span>
+        </div>
+        <p class="note">Recent samples (battery / ADC)</p>
+        <div class="samples" id="battery-samples" title="Recent battery and ADC pin voltage samples">No samples yet.</div>
       </div>
-      <div class="row">
-        <button class="btn small" id="battery-idle" disabled>Idle 40 mA</button>
-        <button class="btn small" id="battery-wifi" disabled>Wi-Fi TX 355 mA</button>
-      </div>
-      <div class="row">
-        <span class="lbl">Load</span>
-        <input type="range" id="battery-load" min="0" max="400" step="5" value="0" disabled
-               title="Load current (0 to 400 mA)">
-        <span class="val" id="battery-load-val">0 mA</span>
-      </div>
-      <div class="row">
-        <span class="lbl">Internal resistance</span>
-        <input type="range" id="battery-res" min="0" max="500" step="10" value="150" disabled
-               title="Internal resistance (0 to 500 mOhm)">
-        <span class="val" id="battery-res-val">150 mOhm</span>
-      </div>
-      <div class="read">
-        <span id="battery-val">Battery: -</span>
-        <span id="adc-val">ADC: -</span>
-        <span id="drop-val">Drop: -</span>
-        <span id="rest-val" class="wide">Rest: 3.70 V (3700 mV)</span>
-      </div>
-      <p class="note">Recent samples (battery / ADC)</p>
-      <div class="samples" id="battery-samples">No samples yet.</div>
     </section>
   </div>
 
   <div id="device">
-    <div id="body"><div id="glass"><canvas id="screen" width="240" height="320"></canvas></div></div>
+    <div id="body"><div id="glass"><canvas id="screen" width="240" height="320" title="Click or drag on the screen to touch the panel (native 240 x 320 pixels)"></canvas></div></div>
     <div id="under">
       <span class="pill">panel <b>240 × 320</b></span>
-      <button class="btn small" id="rotate" title="Rotate the screen 90° anticlockwise to landscape (320 × 240)" aria-pressed="false">Landscape</button>
+      <button class="btn small" id="rotate" title="Turn the picture 90 degrees anticlockwise to landscape (320 × 240)" aria-pressed="false">Rotate to landscape</button>
     </div>
     <div id="hint">Click or drag on the screen to touch.</div>
   </div>
@@ -89,25 +97,34 @@
   <div class="col" id="right">
     <section class="card" data-wire="display">
       <h2>Display <small>ILI9341 · SPI</small></h2>
-      <div class="row">
-        <button class="btn small" id="save-png" disabled title="Save the screen as a PNG image">Save PNG</button>
+      <div class="details">
+        <div class="row">
+          <button class="btn small" id="save-png" disabled title="Download the screen as a PNG in the shown orientation">Save screen PNG</button>
+        </div>
       </div>
-      <p class="note" id="display-note">Waiting for Start.</p>
+      <p class="note" id="display-note">Press Start to run the demo.</p>
     </section>
 
     <section class="card" data-wire="touch">
       <h2>Touch <small>FT6336G · I2C</small></h2>
-      <p class="note" id="touch-note">Waiting for Start.</p>
+      <div class="details">
+        <div class="row">
+          <button class="btn small" id="tap-center" disabled title="Send a touch tap at panel point 120, 160">Tap center</button>
+        </div>
+      </div>
+      <p class="note" id="touch-note">Press Start to run the demo.</p>
     </section>
 
     <section class="card" data-wire="sd">
       <h2>Storage <small>SD card · slot 1</small></h2>
-      <div class="row">
-        <button class="btn small" id="sd-pick" disabled title="Pick a FAT card image from this computer">Pick card image</button>
-        <button class="btn small" id="sd-save" disabled title="Save the card image as the firmware left it">Save image</button>
-        <input id="sd-file" type="file" accept=".img,.bin" hidden>
+      <div class="details">
+        <div class="row">
+          <button class="btn small" id="sd-pick" disabled title="Choose a FAT card image from this computer. Press Reset chip to mount it.">Pick card image</button>
+          <button class="btn small" id="sd-save" disabled title="Download the SD card image as the firmware left it">Save card image</button>
+          <input id="sd-file" type="file" accept=".img,.bin" hidden>
+        </div>
       </div>
-      <p class="note" id="sd-note">No card. Pick a card image, then press Restart.</p>
+      <p class="note" id="sd-note" title="SD card state from the firmware">Press Start to run the demo.</p>
     </section>
   </div>
 </main>
@@ -115,12 +132,12 @@
 <details id="console" open>
   <summary>Console <span id="last-line"></span></summary>
   <div id="console-bar">
-    <button class="btn small on" id="wrap-log" title="Wrap long lines on screen">Wrap</button>
-    <button class="btn small" id="pause-log" title="Freeze the log on screen">Pause log</button>
-    <button class="btn small" id="clear-log" title="Remove all log lines">Clear</button>
-    <button class="btn small" id="save-log" title="Save the UART log to a text file">Save...</button>
+    <button class="btn small on" id="wrap-log" title="Turn line wrap on or off.">Wrap</button>
+    <button class="btn small" id="pause-log" title="Pause or resume new log lines on screen.">Pause log</button>
+    <button class="btn small" id="clear-log" title="Remove all log lines.">Clear</button>
+    <button class="btn small" id="save-log" title="Download the UART log as a text file.">Save...</button>
   </div>
-  <div id="log"></div>
+  <div id="log" title="UART log from the firmware and the app."></div>
 </details>
 
 <script type="module" src="es3c28p.js"></script>

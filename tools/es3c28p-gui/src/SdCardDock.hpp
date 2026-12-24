@@ -6,6 +6,7 @@
 
 class QLabel;
 class QListWidget;
+class QWidget;
 
 // SD card state from the firmware UART: mount, size, and root file list.
 class SdCardDock : public QDockWidget {
@@ -25,5 +26,8 @@ private:
     QLabel* m_mountLabel = nullptr;
     QLabel* m_sizeLabel = nullptr;
     QLabel* m_noteLabel = nullptr;
+    QLabel* m_emptyLabel = nullptr;
+    QWidget* m_details = nullptr;
     QListWidget* m_files = nullptr;
+    bool m_active = false;
 };

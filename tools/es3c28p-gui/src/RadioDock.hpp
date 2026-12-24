@@ -5,6 +5,7 @@
 #include "RadioState.hpp"
 
 class QLabel;
+class QWidget;
 
 // Wi-Fi SoftAP details and BLE backend and state.
 class RadioDock : public QDockWidget {
@@ -26,4 +27,6 @@ private:
     QLabel* m_securityLabel = nullptr;
     QLabel* m_bleBackendLabel = nullptr;
     QLabel* m_bleStateLabel = nullptr;
+    QLabel* m_emptyLabel = nullptr;
+    QWidget* m_details = nullptr;
 };

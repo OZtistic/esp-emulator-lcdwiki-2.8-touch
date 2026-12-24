@@ -10,6 +10,7 @@ class QPushButton;
 class QSlider;
 class QSpinBox;
 class QTimer;
+class QWidget;
 
 // Battery virtual part controls: cell voltage, load current, internal
 // resistance, live readback, and samples.
@@ -51,6 +52,8 @@ private:
     QLabel* m_batteryLabel = nullptr;
     QLabel* m_adcLabel = nullptr;
     QLabel* m_dropLabel = nullptr;
+    QLabel* m_emptyLabel = nullptr;
+    QWidget* m_details = nullptr;
     QListWidget* m_samples = nullptr;
     QTimer* m_sendTimer = nullptr;
     QTimer* m_loadTimer = nullptr;

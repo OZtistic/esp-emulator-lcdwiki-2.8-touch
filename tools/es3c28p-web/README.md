@@ -15,14 +15,14 @@ The page copies the layout of the supplier's board page
 (`mosaico/index.html` in the esp-emu v1.6.0 release), with the same look and
 parts:
 
-- Top bar: `ESP-ES3C28P` brand, a tag line, the **Start** and **Restart**
-  buttons, the **Tap center** and **Battery 3.6 V** quick actions, a status
-  pill, and a screen pill in frames per second.
+- Top bar: `ESP-ES3C28P` brand, a tag line, the **Start** and **Reset chip**
+  buttons, a status pill, and a screen pill in frames per second.
 - Stage: the board in the middle, with the 240 x 320 LCD in a white body.
   Click or drag on the LCD to touch. Under the LCD is the panel pill and a
-  **Landscape** button: it turns the picture 90 degrees anticlockwise into a
-  320 x 240 landscape body, and a second click turns it back to portrait.
-  Touch and **Save PNG** follow the shown orientation. Part cards sit around
+  **Rotate to landscape** button: it turns the picture 90 degrees
+  anticlockwise into a 320 x 240 landscape body and the button changes to
+  **Back to portrait**. A second click turns it back to portrait. Touch and
+  **Save screen PNG** follow the shown orientation. Part cards sit around
   the board:
   Speaker, LED, and Battery on the left; Display, Touch, and Storage on the
   right. Lines join each card to the board.
@@ -32,15 +32,20 @@ parts:
     with the microphone on and muted. There is no microphone capture.
   - LED: colour swatch, hex colour, state, frames, and pixels.
   - Battery: rest voltage slider (3.00 to 4.20 V, 10 mV steps), **Idle
-    40 mA** and **Wi-Fi TX 355 mA** presets, load slider (0 to 400 mA,
-    5 mA steps), internal resistance slider (0 to 500 mOhm, 10 mOhm
-    steps), readback (battery, ADC, drop, rest), and the six newest
+    40 mA**, **Wi-Fi TX 355 mA**, and **Battery 3.6 V** buttons, load slider
+    (0 to 400 mA, 5 mA steps), internal resistance slider (0 to 500 mOhm,
+    10 mOhm steps), readback (battery, ADC, drop, rest), and the six newest
     changed samples (battery / ADC).
-  - Display: **Save PNG** button.
-  - Storage: **Pick card image** and **Save image** buttons, with the
+  - Display: **Save screen PNG** button.
+  - Touch: **Tap center** button.
+  - Storage: **Pick card image** and **Save card image** buttons, with the
     mount report.
 - Console at the bottom: the UART log, with the last line in the header and
   a bar for **Wrap**, **Pause log**, **Clear**, and **Save...**.
+
+Before Start, each card shows only the note `Press Start to run the demo.`
+After Start, the values and controls appear. Every control has a tooltip
+that says what it does.
 
 At narrow widths, below 1230 px, the board goes on top and the cards sit
 under it in two columns.
@@ -97,13 +102,13 @@ and the correct MIME type for `.wasm` files.
    Samples stay newest on top and stop at six.
 7. Battery: click **Battery 3.6 V**. Rest shows `3.60 V (3600 mV)` and the
    readback follows the new voltage.
-8. Click **Tap center**. The log shows `TOUCH: x=120 y=160` and
+8. Touch: click **Tap center**. The log shows `TOUCH: x=120 y=160` and
    `TOUCH: released`.
 9. Storage: click **Pick card image**, choose a FAT card image, and read
-   the note. Click **Restart**. The log shows `chip reset`, then
+   the note. Click **Reset chip**. The log shows `chip reset`, then
    `SD: mounted <n> MiB` and `SD: file <name>`; the note shows
-   `Mounted: yes`. **Save image** downloads the card image.
-10. Click **Save PNG**. The browser downloads a 240 x 320 PNG of the
+   `Mounted: yes`. **Save card image** downloads the card image.
+10. Click **Save screen PNG**. The browser downloads a 240 x 320 PNG of the
     screen (320 x 240 in landscape).
 11. Console: **Pause log** holds new lines; **Resume log** shows them.
     **Wrap** turns line wrap on and off. **Clear** empties the log.
@@ -111,9 +116,10 @@ and the correct MIME type for `.wasm` files.
 12. Tap the LCD. The test screen redraws at once, the log shows
     `TOUCH:` and `SCREEN:` lines, and the Touch wire lights up. Drag also
     prints `TOUCH:` lines.
-13. Click **Landscape**. The picture turns 90 degrees anticlockwise and the
-    white body becomes 320 x 240. Tap the top-left corner: the panel reports
-    x=239 y=0. Click **Landscape** again to return to portrait.
+13. Click **Rotate to landscape**. The picture turns 90 degrees anticlockwise
+    and the white body becomes 320 x 240. The button reads **Back to
+    portrait**. Tap the top-left corner: the panel reports x=239 y=0. Click
+    **Back to portrait** to return to portrait.
 
 Without a picked card image, the firmware prints `SD: no card (...)` and
 continues. The page does not bundle or make a card image.
@@ -122,9 +128,10 @@ continues. The page does not bundle or make a card image.
 
 M1 adds the Battery panel with load-drop controls and samples, the LED
 swatch, Listen-only audio with microphone status (enabled and muted), the
-SD card picker and Save image, Save PNG, log colour, wrap, pause, clear and
-save, Tap center, Battery 3.6 V, and Restart. Zoom controls, microphone
-input or a test tone, and a Wi-Fi relay are not in this version.
+SD card picker and Save card image, Save screen PNG, log colour, wrap,
+pause, clear and save, Tap center, Battery 3.6 V, and Reset chip. Zoom
+controls, microphone input or a test tone, and a Wi-Fi relay are not in
+this version.
 
 ## Files
 
