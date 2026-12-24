@@ -18,6 +18,8 @@ set(ES3C28P_GUI_SOURCES
     src/LiveAudio.cpp
     src/LiveAudioRate.hpp
     src/WavHeader.hpp
+    src/LayoutPreset.hpp
+    src/Macros.hpp
     src/BatteryDock.hpp
     src/BatteryDock.cpp
     src/BatteryState.hpp

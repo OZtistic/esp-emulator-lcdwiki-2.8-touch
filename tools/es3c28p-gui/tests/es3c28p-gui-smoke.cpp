@@ -1,6 +1,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QByteArray>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDockWidget>
 #include <QElapsedTimer>
@@ -10,6 +11,7 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QMetaType>
+#include <QPlainTextEdit>
 #include <QSet>
 #include <QSettings>
 #include <QSize>
@@ -24,6 +26,7 @@
 
 #include "EmuProcess.hpp"
 #include "FrameStore.hpp"
+#include "LayoutPreset.hpp"
 #include "MainWindow.hpp"
 
 namespace {
@@ -321,9 +324,38 @@ int main(int argc, char** argv) {
         }
         return false;
     };
+    QAction* focusAction = window.findChild<QAction*>(QStringLiteral("FocusAction"));
+    QAction* onTopAction = window.findChild<QAction*>(QStringLiteral("AlwaysOnTopAction"));
+    QAction* macroResetAction =
+        window.findChild<QAction*>(QStringLiteral("MacroResetReadyAction"));
+    QAction* macroTapAction =
+        window.findChild<QAction*>(QStringLiteral("MacroTapCenterAction"));
+    QAction* macroBatteryAction =
+        window.findChild<QAction*>(QStringLiteral("MacroBatteryAction"));
+    QComboBox* layoutBox = window.findChild<QComboBox*>(QStringLiteral("LayoutPresetBox"));
+    QPlainTextEdit* logEdit = window.findChild<QPlainTextEdit*>();
+    QDockWidget* uartLogDock =
+        window.findChild<QDockWidget*>(QStringLiteral("UartLogDock"));
+    QDockWidget* batteryDock = window.findChild<QDockWidget*>(QStringLiteral("BatteryDock"));
+    QDockWidget* sdDock = window.findChild<QDockWidget*>(QStringLiteral("SdCardDock"));
+    QDockWidget* ledDock = window.findChild<QDockWidget*>(QStringLiteral("LedDock"));
+    CHECK(focusAction != nullptr);
+    CHECK(onTopAction != nullptr);
+    CHECK(macroResetAction != nullptr);
+    CHECK(macroTapAction != nullptr);
+    CHECK(macroBatteryAction != nullptr);
+    CHECK(layoutBox != nullptr);
+    CHECK(logEdit != nullptr);
+    CHECK(uartLogDock != nullptr);
+    CHECK(batteryDock != nullptr);
+    CHECK(sdDock != nullptr);
+    CHECK(ledDock != nullptr);
 
     CHECK(startAction->isEnabled());
     CHECK(!stopAction->isEnabled());
+    CHECK(!macroResetAction->isEnabled());
+    CHECK(!macroTapAction->isEnabled());
+    CHECK(!macroBatteryAction->isEnabled());
     CHECK(connectionLabel->text() == QStringLiteral("Stopped"));
 
     // Start: fake process launches, control and UART connect, and the dock poll
@@ -356,6 +388,54 @@ int main(int argc, char** argv) {
     }));
     CHECK(!startAction->isEnabled());
     CHECK(stopAction->isEnabled());
+
+    // M3 polish: focus mode, layout presets, always-on-top, and macros.
+    CHECK(macroResetAction->isEnabled());
+    CHECK(macroTapAction->isEnabled());
+    CHECK(macroBatteryAction->isEnabled());
+    focusAction->setChecked(true);
+    CHECK(radioDock->isHidden() && audioDock->isHidden() && uartLogDock->isHidden() &&
+          batteryDock->isHidden() && sdDock->isHidden() && ledDock->isHidden());
+    focusAction->setChecked(false);
+    CHECK(!radioDock->isHidden() && !audioDock->isHidden() && !uartLogDock->isHidden() &&
+          !batteryDock->isHidden() && !sdDock->isHidden() && !ledDock->isHidden());
+
+    layoutBox->setCurrentIndex(layoutBox->findData(int(LayoutPreset::DeviceOnly)));
+    CHECK(radioDock->isHidden() && audioDock->isHidden() && uartLogDock->isHidden() &&
+          batteryDock->isHidden() && sdDock->isHidden() && ledDock->isHidden());
+    layoutBox->setCurrentIndex(layoutBox->findData(int(LayoutPreset::Demo)));
+    CHECK(!uartLogDock->isHidden() && !batteryDock->isHidden());
+    CHECK(radioDock->isHidden() && audioDock->isHidden() && sdDock->isHidden() &&
+          ledDock->isHidden());
+    layoutBox->setCurrentIndex(layoutBox->findData(int(LayoutPreset::All)));
+    CHECK(!radioDock->isHidden() && !audioDock->isHidden() && !uartLogDock->isHidden() &&
+          !batteryDock->isHidden() && !sdDock->isHidden() && !ledDock->isHidden());
+
+    window.show();
+    CHECK(window.isVisible());
+    onTopAction->setChecked(true);
+    CHECK(window.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+    CHECK(window.isVisible());
+    onTopAction->setChecked(false);
+    CHECK(!window.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+    CHECK(window.isVisible());
+
+    macroResetAction->trigger();
+    CHECK(waitUntil([&] { return startControl.hasCommand(QStringLiteral("reset")); }));
+    CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
+                                    Q_ARG(QString, QStringLiteral("STAGE: ready"))));
+    CHECK(logEdit->toPlainText().contains(QStringLiteral("[gui] macro: reset ready")));
+    macroTapAction->trigger();
+    CHECK(waitUntil([&] {
+        return startControl.hasCommand(QStringLiteral("part touch input down:120,160")) &&
+               startControl.hasCommand(QStringLiteral("part touch input up"));
+    }));
+    macroBatteryAction->trigger();
+    CHECK(waitUntil([&] {
+        return startControl.hasCommand(
+            QStringLiteral("part battery input set:voltage=3.60"));
+    }));
+
     CHECK(QMetaObject::invokeMethod(
         &window, "onEmuOutput", Qt::DirectConnection,
         Q_ARG(QString, QStringLiteral(
@@ -384,6 +464,7 @@ int main(int argc, char** argv) {
                radioHasText(QStringLiteral("BLE state: -")) &&
                audioHasText(QStringLiteral("Live audio: -")) &&
                !QFileInfo::exists(fakeProcess->lastAudioWavPath) &&
+               !macroResetAction->isEnabled() &&
                startAction->isEnabled() && !stopAction->isEnabled() &&
                startControl.disconnects >= 1 && startUart.disconnects >= 1;
     }));
@@ -421,7 +502,7 @@ int main(int argc, char** argv) {
 
     // Layout save: close the shown window and check that the geometry and
     // dock state are written and restored, including a floating dock.
-    window.resize(1000, 720);
+    window.resize(1000, 800);
     if (audioDock) {
         audioDock->setFloating(true);
     }
@@ -436,7 +517,7 @@ int main(int argc, char** argv) {
     {
         FakeEmuProcess* restoredProcess = new FakeEmuProcess();
         MainWindow restored(restoredProcess);
-        CHECK(restored.size() == QSize(1000, 720));
+        CHECK(restored.size() == QSize(1000, 800));
         QDockWidget* restoredAudio =
             restored.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
         CHECK(restoredAudio != nullptr);

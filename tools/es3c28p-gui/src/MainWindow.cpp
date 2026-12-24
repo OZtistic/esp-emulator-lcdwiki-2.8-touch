@@ -42,6 +42,7 @@
 #include "LedDock.hpp"
 #include "LedState.hpp"
 #include "LiveAudio.hpp"
+#include "Macros.hpp"
 #include "RadioDock.hpp"
 #include "RunFiles.hpp"
 #include "SdCardDock.hpp"
@@ -108,6 +109,14 @@ MainWindow::MainWindow(EmuProcess* process, QWidget* parent)
         requestLedState();
         requestAudioState();
     });
+    m_tapReleaseTimer = new QTimer(this);
+    m_tapReleaseTimer->setSingleShot(true);
+    m_tapReleaseTimer->setInterval(80);
+    connect(m_tapReleaseTimer, &QTimer::timeout, this, &MainWindow::onTapReleaseTimeout);
+    m_readyTimer = new QTimer(this);
+    m_readyTimer->setSingleShot(true);
+    m_readyTimer->setInterval(15000);
+    connect(m_readyTimer, &QTimer::timeout, this, &MainWindow::onReadyTimeout);
     connect(m_process, &EmuProcess::runningChanged, this, &MainWindow::onEmuRunning);
     connect(m_process, &EmuProcess::stoppingChanged, this, &MainWindow::onEmuStopping);
     connect(m_process, &EmuProcess::outputLine, this, &MainWindow::onEmuOutput);
@@ -196,6 +205,34 @@ void MainWindow::setupUi() {
     m_zoomBox->addItem(QStringLiteral("2x"), int(DisplayCanvas::Zoom::Two));
     m_zoomBox->setFocusPolicy(Qt::NoFocus);
     toolbar->addWidget(m_zoomBox);
+    toolbar->addSeparator();
+    toolbar->addWidget(new QLabel(tr(" Layout: "), toolbar));
+    m_layoutBox = new QComboBox(toolbar);
+    m_layoutBox->setObjectName(QStringLiteral("LayoutPresetBox"));
+    m_layoutBox->addItem(tr("Device only"), int(LayoutPreset::DeviceOnly));
+    m_layoutBox->addItem(tr("Demo"), int(LayoutPreset::Demo));
+    m_layoutBox->addItem(tr("All"), int(LayoutPreset::All));
+    m_layoutBox->setCurrentIndex(m_layoutBox->findData(int(LayoutPreset::All)));
+    m_layoutBox->setFocusPolicy(Qt::NoFocus);
+    toolbar->addWidget(m_layoutBox);
+    m_focusAction = toolbar->addAction(tr("Focus"));
+    m_focusAction->setObjectName(QStringLiteral("FocusAction"));
+    m_focusAction->setCheckable(true);
+    m_focusAction->setToolTip(tr("Hide all panels; click again to show them"));
+    m_onTopAction = toolbar->addAction(tr("On top"));
+    m_onTopAction->setObjectName(QStringLiteral("AlwaysOnTopAction"));
+    m_onTopAction->setCheckable(true);
+    m_onTopAction->setToolTip(tr("Keep the window above other windows"));
+    toolbar->addSeparator();
+    m_macroResetAction = toolbar->addAction(tr("Reset + ready"));
+    m_macroResetAction->setObjectName(QStringLiteral("MacroResetReadyAction"));
+    m_macroResetAction->setToolTip(tr("Reset the chip and wait for STAGE: ready"));
+    m_macroTapAction = toolbar->addAction(tr("Tap center"));
+    m_macroTapAction->setObjectName(QStringLiteral("MacroTapCenterAction"));
+    m_macroTapAction->setToolTip(tr("Touch down at 120,160, then up"));
+    m_macroBatteryAction = toolbar->addAction(tr("Battery 3.6 V"));
+    m_macroBatteryAction->setObjectName(QStringLiteral("MacroBatteryAction"));
+    m_macroBatteryAction->setToolTip(tr("Set the battery input to 3.60 V and read it"));
 
     m_log = new QPlainTextEdit(this);
     m_log->setReadOnly(true);
@@ -279,6 +316,13 @@ void MainWindow::setupUi() {
     connect(m_screenshotAction, &QAction::triggered, this, &MainWindow::onScreenshotClicked);
     connect(m_zoomBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             &MainWindow::onZoomChanged);
+    connect(m_layoutBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &MainWindow::onLayoutPresetChanged);
+    connect(m_focusAction, &QAction::toggled, this, &MainWindow::onFocusModeToggled);
+    connect(m_onTopAction, &QAction::toggled, this, &MainWindow::onAlwaysOnTopToggled);
+    connect(m_macroResetAction, &QAction::triggered, this, &MainWindow::onMacroResetReady);
+    connect(m_macroTapAction, &QAction::triggered, this, &MainWindow::onMacroTapCenter);
+    connect(m_macroBatteryAction, &QAction::triggered, this, &MainWindow::onMacroBattery);
     connect(m_canvas, &DisplayCanvas::touchDown, this, &MainWindow::onTouchDown);
     connect(m_canvas, &DisplayCanvas::touchMove, this, &MainWindow::onTouchMove);
     connect(m_canvas, &DisplayCanvas::touchUp, this, &MainWindow::onTouchUp);
@@ -408,6 +452,9 @@ void MainWindow::updateActions() {
     m_resetAction->setEnabled(m_controlConnected);
     m_enLowAction->setEnabled(m_controlConnected);
     m_enHighAction->setEnabled(m_controlConnected);
+    m_macroResetAction->setEnabled(m_controlConnected);
+    m_macroTapAction->setEnabled(m_controlConnected);
+    m_macroBatteryAction->setEnabled(m_controlConnected);
     m_screenshotAction->setEnabled(m_canvas && m_canvas->hasFrame());
 }
 
@@ -484,7 +531,14 @@ void MainWindow::clearRunState() {
     if (m_sdDock) {
         m_sdDock->reset();
     }
+    if (m_tapReleaseTimer) {
+        m_tapReleaseTimer->stop();
+    }
+    if (m_readyTimer) {
+        m_readyTimer->stop();
+    }
     m_touchPending = false;
+    m_waitingForReady = false;
     m_pingLogged = false;
     m_paintLogged = false;
     m_awaitingReplyAfterStall = false;
@@ -1029,6 +1083,10 @@ void MainWindow::onControlConnected(bool connected) {
         return;
     }
     m_touchPending = false;
+    m_waitingForReady = false;
+    if (m_readyTimer) {
+        m_readyTimer->stop();
+    }
     m_pollTimer->stop();
     m_batteryDock->setConnected(false);
     if (m_ledDock) {
@@ -1213,6 +1271,11 @@ void MainWindow::onUartLine(const QString& line) {
     if (line.startsWith(QStringLiteral("STAGE:"))) {
         m_stageLabel->setText(QStringLiteral("Stage: ") + line.mid(6).trimmed());
     }
+    if (m_waitingForReady && Macros::isReadyLine(line)) {
+        m_waitingForReady = false;
+        m_readyTimer->stop();
+        appendLogLine(tr("[gui] macro: reset ready"), true);
+    }
     if (line.startsWith(QStringLiteral("TOUCH: x=")) && m_touchPending &&
         m_touchTimer.isValid() && m_touchTimer.elapsed() < 5000) {
         const double ms = double(m_touchTimer.nsecsElapsed()) / 1.0e6;
@@ -1309,4 +1372,107 @@ void MainWindow::onHoverPosition(int x, int y) {
     } else {
         m_touchLabel->setText(tr("Panel: -"));
     }
+}
+
+void MainWindow::onFocusModeToggled(bool on) {
+    const QList<QDockWidget*> docks = {m_logDock,  m_batteryDock, m_sdDock,
+                                       m_ledDock, m_audioDock,  m_radioDock};
+    if (on) {
+        m_focusSavedVisible.clear();
+        for (QDockWidget* dock : docks) {
+            m_focusSavedVisible.append(dock && !dock->isHidden());
+        }
+        for (QDockWidget* dock : docks) {
+            if (dock) {
+                dock->hide();
+            }
+        }
+    } else {
+        for (int i = 0; i < docks.size() && i < m_focusSavedVisible.size(); ++i) {
+            if (docks.at(i) && m_focusSavedVisible.at(i)) {
+                docks.at(i)->show();
+            }
+        }
+    }
+}
+
+void MainWindow::onAlwaysOnTopToggled(bool on) {
+    const bool wasVisible = isVisible();
+    setWindowFlag(Qt::WindowStaysOnTopHint, on);
+    if (wasVisible) {
+        show();
+    }
+}
+
+void MainWindow::onLayoutPresetChanged(int index) {
+    if (index < 0) {
+        return;
+    }
+    applyLayoutPreset(static_cast<LayoutPreset>(m_layoutBox->itemData(index).toInt()));
+}
+
+void MainWindow::applyLayoutPreset(LayoutPreset preset) {
+    if (m_focusAction && m_focusAction->isChecked()) {
+        m_focusAction->setChecked(false);
+    }
+    const DockVisibility visible = layoutPresetDocks(preset);
+    const auto apply = [](QDockWidget* dock, bool wantShow) {
+        if (!dock) {
+            return;
+        }
+        if (!wantShow) {
+            dock->hide();
+            return;
+        }
+        if (dock->isFloating()) {
+            dock->setFloating(false);
+        }
+        dock->show();
+    };
+    apply(m_logDock, visible.log);
+    apply(m_batteryDock, visible.battery);
+    apply(m_sdDock, visible.sd);
+    apply(m_ledDock, visible.led);
+    apply(m_audioDock, visible.audio);
+    apply(m_radioDock, visible.radio);
+}
+
+void MainWindow::onMacroResetReady() {
+    if (!m_controlConnected) {
+        return;
+    }
+    sendControl(QStringLiteral("reset"));
+    appendLogLine(tr("[gui] macro: reset, waiting for STAGE: ready"), true);
+    m_waitingForReady = true;
+    m_readyTimer->start();
+}
+
+void MainWindow::onReadyTimeout() {
+    if (!m_waitingForReady) {
+        return;
+    }
+    m_waitingForReady = false;
+    appendLogLine(tr("[gui] macro: timed out waiting for STAGE: ready"), true);
+}
+
+void MainWindow::onMacroTapCenter() {
+    if (!m_controlConnected) {
+        return;
+    }
+    sendControl(Macros::tapDownCommand());
+    appendLogLine(tr("[gui] macro: tap center"), true);
+    m_tapReleaseTimer->start();
+}
+
+void MainWindow::onTapReleaseTimeout() {
+    sendControl(Macros::tapUpCommand());
+}
+
+void MainWindow::onMacroBattery() {
+    if (!m_controlConnected) {
+        return;
+    }
+    sendControl(Macros::batterySetCommand(3600));
+    requestBatteryState();
+    appendLogLine(tr("[gui] macro: battery 3.60 V"), true);
 }

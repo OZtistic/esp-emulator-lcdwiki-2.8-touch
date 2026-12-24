@@ -1,10 +1,12 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QList>
 #include <QMainWindow>
 #include <QString>
 
 #include "FrameStore.hpp"
+#include "LayoutPreset.hpp"
 #include "Settings.hpp"
 
 class QAction;
@@ -52,6 +54,14 @@ private slots:
     void onEnHighClicked();
     void onScreenshotClicked();
     void onZoomChanged(int index);
+    void onFocusModeToggled(bool on);
+    void onAlwaysOnTopToggled(bool on);
+    void onLayoutPresetChanged(int index);
+    void onMacroResetReady();
+    void onMacroTapCenter();
+    void onMacroBattery();
+    void onTapReleaseTimeout();
+    void onReadyTimeout();
     void onControlConnected(bool connected);
     void onControlStatus(const QString& text);
     void onControlError(const QString& text);
@@ -81,6 +91,7 @@ private:
     void setupUi();
     void restoreWindowLayout();
     void saveWindowLayout();
+    void applyLayoutPreset(LayoutPreset preset);
     void setupWorkers();
     void connectClients(const QString& host, quint16 uartPort, quint16 controlPort);
     void disconnectClients();
@@ -131,6 +142,12 @@ private:
     QAction* m_enHighAction = nullptr;
     QAction* m_screenshotAction = nullptr;
     QComboBox* m_zoomBox = nullptr;
+    QComboBox* m_layoutBox = nullptr;
+    QAction* m_focusAction = nullptr;
+    QAction* m_onTopAction = nullptr;
+    QAction* m_macroResetAction = nullptr;
+    QAction* m_macroTapAction = nullptr;
+    QAction* m_macroBatteryAction = nullptr;
 
     QLabel* m_connLabel = nullptr;
     QLabel* m_stageLabel = nullptr;
@@ -142,8 +159,11 @@ private:
     QTimer* m_startCheckTimer = nullptr;
     QTimer* m_pollTimer = nullptr;
     QProcess* m_startCheckProcess = nullptr;
+    QTimer* m_tapReleaseTimer = nullptr;
+    QTimer* m_readyTimer = nullptr;
 
     SessionState m_state = SessionState::Stopped;
+    QList<bool> m_focusSavedVisible;
     QString m_audioWavPath;
     bool m_controlConnected = false;
     bool m_uartConnected = false;
@@ -153,6 +173,7 @@ private:
     bool m_pingLogged = false;
     bool m_awaitingReplyAfterStall = false;
     bool m_paintLogged = false;
+    bool m_waitingForReady = false;
     QElapsedTimer m_touchTimer;
     int m_frameCount = 0;
 };

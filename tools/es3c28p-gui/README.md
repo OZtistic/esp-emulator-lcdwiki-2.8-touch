@@ -147,6 +147,18 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 - **Screenshot**: saves the current panel image as a PNG.
 - **Zoom**: Fit, 1x (240 x 320), or 2x (480 x 640). Scaling uses nearest
   neighbour, so pixels stay sharp.
+- **Layout**: presets `Device only` (no docks), `Demo` (UART log and battery
+  dock), and `All` (all docks). Dock positions stay as they are. A floating
+  dock that a preset shows docks back into the main window. Selecting a
+  preset leaves Focus mode.
+- **Focus**: hides all docks. Click **Focus** again to show the docks that
+  were visible before.
+- **On top**: keeps the main window above other windows.
+- **Macros**: `Reset + ready` sends `reset` and logs when the firmware prints
+  `STAGE: ready` (15 s timeout). `Tap center` sends `part touch input
+  down:120,160`, then `part touch input up` 80 ms later. `Battery 3.6 V`
+  sends `part battery input set:voltage=3.60` and reads the state. The macro
+  buttons are disabled until the control channel connects.
 - **Mouse on the canvas**: left press sends
   `part touch input down:X,Y`, drag sends `move:X,Y`, and release sends
   `up`. Coordinates are the native 240 x 320 panel pixels.

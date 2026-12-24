@@ -21,8 +21,10 @@
 #include "EmuControlClient.hpp"
 #include "EmuProcessCommand.hpp"
 #include "FrameStore.hpp"
+#include "LayoutPreset.hpp"
 #include "LedState.hpp"
 #include "LiveAudioRate.hpp"
+#include "Macros.hpp"
 #include "RadioState.hpp"
 #include "RenderPoll.hpp"
 #include "RunFiles.hpp"
@@ -867,6 +869,31 @@ void testProcessCommands() {
     CHECK(args.value(5) == start);
 }
 
+void testLayoutPresets() {
+    const DockVisibility deviceOnly = layoutPresetDocks(LayoutPreset::DeviceOnly);
+    CHECK(!deviceOnly.log && !deviceOnly.battery && !deviceOnly.sd && !deviceOnly.led &&
+          !deviceOnly.audio && !deviceOnly.radio);
+    const DockVisibility demo = layoutPresetDocks(LayoutPreset::Demo);
+    CHECK(demo.log && demo.battery);
+    CHECK(!demo.sd && !demo.led && !demo.audio && !demo.radio);
+    const DockVisibility all = layoutPresetDocks(LayoutPreset::All);
+    CHECK(all.log && all.battery && all.sd && all.led && all.audio && all.radio);
+}
+
+void testMacros() {
+    CHECK(Macros::tapDownCommand() == QStringLiteral("part touch input down:120,160"));
+    CHECK(Macros::tapUpCommand() == QStringLiteral("part touch input up"));
+    CHECK(Macros::batterySetCommand(3600) ==
+          QStringLiteral("part battery input set:voltage=3.60"));
+    CHECK(Macros::batterySetCommand(1850) ==
+          QStringLiteral("part battery input set:voltage=1.85"));
+    CHECK(Macros::isReadyLine(QStringLiteral("STAGE: ready")));
+    CHECK(Macros::isReadyLine(QStringLiteral("STAGE:  ready ")));
+    CHECK(!Macros::isReadyLine(QStringLiteral("STAGE: boot")));
+    CHECK(!Macros::isReadyLine(QStringLiteral("stage: ready")));
+    CHECK(!Macros::isReadyLine(QStringLiteral("TOUCH: x=120 y=160")));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -886,6 +913,8 @@ int main(int argc, char** argv) {
     testRunFolderCheck();
     testPingPriority();
     testProcessCommands();
+    testLayoutPresets();
+    testMacros();
     if (g_failures != 0) {
         std::fprintf(stderr, "es3c28p-gui-tests: %d of %d checks failed\n", g_failures, g_checks);
         return 1;
