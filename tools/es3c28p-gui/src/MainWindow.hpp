@@ -87,6 +87,7 @@ private:
     void appendLogLine(const QString& line, bool system = false);
     void updateActions();
     void updateConnectionLabel();
+    void resetRunLabels();
     void clearRunState();
     void setState(SessionState state);
     void maybeFinishClose();

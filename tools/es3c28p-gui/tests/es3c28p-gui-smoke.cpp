@@ -330,6 +330,10 @@ int main(int argc, char** argv) {
     }));
     CHECK(!startAction->isEnabled());
     CHECK(stopAction->isEnabled());
+    CHECK(QMetaObject::invokeMethod(&window, "onFrameTiming", Qt::DirectConnection,
+                                    Q_ARG(double, 5.0), Q_ARG(double, 1.0),
+                                    Q_ARG(int, 0), Q_ARG(int, 47)));
+    CHECK(frameLabel->text() == QStringLiteral("Frame: 5.0 ms (47 rows)"));
 
     // Stop: fake process stops, sockets close, and the window returns to Stopped.
     stopAction->trigger();

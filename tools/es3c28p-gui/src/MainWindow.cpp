@@ -438,6 +438,14 @@ void MainWindow::updateConnectionLabel() {
     m_connLabel->setText(text);
 }
 
+void MainWindow::resetRunLabels() {
+    m_stageLabel->setText(tr("Stage: -"));
+    m_touchLabel->setText(tr("Panel: -"));
+    m_touchLatencyLabel->setText(tr("Touch->log: -"));
+    m_pingLabel->setText(tr("Ping: -"));
+    m_frameLabel->setText(tr("Frame: -"));
+}
+
 void MainWindow::clearRunState() {
     if (m_canvas) {
         m_canvas->resetFrame();
@@ -445,11 +453,7 @@ void MainWindow::clearRunState() {
     if (m_log) {
         m_log->clear();
     }
-    m_stageLabel->setText(tr("Stage: -"));
-    m_touchLabel->setText(tr("Panel: -"));
-    m_touchLatencyLabel->setText(tr("Touch->log: -"));
-    m_pingLabel->setText(tr("Ping: -"));
-    m_frameLabel->setText(tr("Frame: -"));
+    resetRunLabels();
     m_pollTimer->stop();
     if (m_batteryDock) {
         m_batteryDock->reset();
@@ -560,8 +564,7 @@ void MainWindow::cancelRunFolderCheck() {
 }
 
 void MainWindow::onStopClicked() {
-    m_stageLabel->setText(tr("Stage: -"));
-    m_frameLabel->setText(tr("Frame: -"));
+    resetRunLabels();
     if (m_startCheckProcess) {
         cancelRunFolderCheck();
         setState(SessionState::Stopped);
