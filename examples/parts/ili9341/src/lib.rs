@@ -81,6 +81,10 @@ struct Ili9341 {
     /// The rows changed since `render` last answered, first and last.
     dirty: Option<(usize, usize)>,
     out: Vec<u8>,
+    /// A picture coming in through `image-start`, `image:` and `image-end`:
+    /// RGB565, high byte first, rows top to bottom.
+    image: Vec<u8>,
+    loading_image: bool,
 }
 
 impl Default for Ili9341 {
@@ -112,6 +116,8 @@ impl Default for Ili9341 {
             // The first `render` draws the dark panel.
             dirty: Some((0, HEIGHT - 1)),
             out: Vec::new(),
+            image: Vec::new(),
+            loading_image: false,
         }
     }
 }
@@ -193,9 +199,20 @@ impl Device for Ili9341 {
 
     /// `redraw` marks the whole panel changed, so the next `render` returns
     /// every row. A viewer calls it after it connects or reconnects.
+    ///
+    /// `image-start`, `image:<base64>` and `image-end` load a whole picture
+    /// into the frame buffer: 240 x 320 RGB565, high byte first. Each
+    /// `image:` input carries one base64 chunk.
     fn on_input(&mut self, name: &str) {
         if name == "redraw" {
             self.dirty = Some((0, HEIGHT - 1));
+        } else if name == "image-start" {
+            self.image.clear();
+            self.loading_image = true;
+        } else if name == "image-end" {
+            self.show_image();
+        } else if let Some(data) = name.strip_prefix("image:") {
+            self.image_chunk(data);
         }
     }
 
@@ -230,6 +247,43 @@ impl Ili9341 {
     /// no backlight pin is wired).
     fn lit(&self) -> bool {
         self.on && !self.asleep && (self.bl.is_none() || self.backlight)
+    }
+
+    /// Add one base64 chunk of the picture being loaded. Bad base64 or more
+    /// data than a whole frame cancels the load.
+    fn image_chunk(&mut self, data: &str) {
+        if !self.loading_image {
+            return;
+        }
+        let Some(bytes) = base64(data) else {
+            self.cancel_image();
+            return;
+        };
+        if bytes.len() > WIDTH * HEIGHT * 2 - self.image.len() {
+            self.cancel_image();
+            return;
+        }
+        self.image.extend_from_slice(&bytes);
+    }
+
+    /// Show the picture loaded since `image-start`. A picture that is not a
+    /// whole 240 x 320 RGB565 frame is dropped, and the panel keeps what it
+    /// showed.
+    fn show_image(&mut self) {
+        if self.loading_image && self.image.len() == WIDTH * HEIGHT * 2 {
+            for (i, p) in self.image.chunks_exact(2).enumerate() {
+                let at = i * 4;
+                let [r, g, b] = expand565(u16::from_be_bytes([p[0], p[1]]));
+                self.fb[at..at + 3].copy_from_slice(&[r, g, b]);
+            }
+            self.dirty = Some((0, HEIGHT - 1));
+        }
+        self.cancel_image();
+    }
+
+    fn cancel_image(&mut self) {
+        self.image.clear();
+        self.loading_image = false;
     }
 
     /// A command byte: the command before it takes its parameters.
@@ -291,11 +345,7 @@ impl Ili9341 {
         }
         let p = std::mem::take(&mut self.part);
         let rgb = match p[..] {
-            [hi, lo] => {
-                let v = u16::from(hi) << 8 | u16::from(lo);
-                let (r, g, b) = ((v >> 11) as u8, (v >> 5 & 0x3F) as u8, (v & 0x1F) as u8);
-                [r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2]
-            }
+            [hi, lo] => expand565(u16::from(hi) << 8 | u16::from(lo)),
             [r, g, b] => [r, g, b],
             _ => return,
         };
@@ -318,6 +368,39 @@ impl Ili9341 {
             self.y = if self.y >= self.rows.1 { self.rows.0 } else { self.y + 1 };
         }
     }
+}
+
+/// RGB565 to 8 bits per channel, as the panel shows it.
+fn expand565(v: u16) -> [u8; 3] {
+    let (r, g, b) = ((v >> 11) as u8, (v >> 5 & 0x3F) as u8, (v & 0x1F) as u8);
+    [r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2]
+}
+
+/// Decode standard base64, with or without padding; `None` for another
+/// character. The picture chunks arrive as text on the part's inputs.
+fn base64(data: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(data.len() * 3 / 4);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for b in data.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }
 
 // A whole picture with its header (307,208 bytes) fits, and so does a
@@ -472,6 +555,69 @@ mod tests {
         assert_eq!((first, rows), (0, HEIGHT));
         assert_eq!(px.len(), WIDTH * HEIGHT * 4);
         assert!(p.render().is_none(), "redraw is handed out once");
+    }
+
+    fn base64_of(bytes: &[u8]) -> String {
+        const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut s = String::new();
+        for chunk in bytes.chunks(3) {
+            let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+            let v = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+            s.push(T[(v >> 18 & 63) as usize] as char);
+            s.push(T[(v >> 12 & 63) as usize] as char);
+            s.push(if chunk.len() > 1 { T[(v >> 6 & 63) as usize] as char } else { '=' });
+            s.push(if chunk.len() > 2 { T[(v & 63) as usize] as char } else { '=' });
+        }
+        s
+    }
+
+    #[test]
+    fn a_chunked_picture_lands_as_rgb565_and_is_handed_out_whole() {
+        let mut p = lit_panel();
+        let mut pixels = vec![0u8; WIDTH * HEIGHT * 2];
+        pixels[..4].copy_from_slice(&[0xF8, 0x00, 0x07, 0xE0]);
+        let last = (HEIGHT - 1) * WIDTH * 2;
+        pixels[last..last + 4].copy_from_slice(&[0x00, 0x1F, 0xFF, 0xFF]);
+        p.on_input("image-start");
+        for chunk in pixels.chunks(1000) {
+            p.on_input(&format!("image:{}", base64_of(chunk)));
+        }
+        p.on_input("image-end");
+        let (first, rows, px) = rendered(&mut p);
+        assert_eq!((first, rows), (0, HEIGHT));
+        assert_eq!(px.len(), WIDTH * HEIGHT * 4);
+        assert_eq!(px[..4], [0xFF, 0, 0, 0xFF], "red");
+        assert_eq!(px[4..8], [0, 0xFF, 0, 0xFF], "green");
+        let at = (HEIGHT - 1) * WIDTH * 4;
+        assert_eq!(px[at..at + 4], [0, 0, 0xFF, 0xFF], "blue");
+        assert_eq!(px[at + 4..at + 8], [0xFF, 0xFF, 0xFF, 0xFF], "white");
+        assert!(p.render().is_none(), "shown once");
+    }
+
+    #[test]
+    fn a_short_bad_or_oversized_picture_leaves_the_panel_alone() {
+        let mut p = lit_panel();
+        cmd(&mut p, CASET, &[0, 0, 0, 0]);
+        cmd(&mut p, RASET, &[0, 0, 0, 0]);
+        command(&mut p, RAMWR);
+        params(&mut p, &[0xF8, 0x00]);
+        let _ = rendered(&mut p);
+        p.on_input("image-end");
+        assert!(p.render().is_none(), "nothing was started");
+        p.on_input("image-start");
+        p.on_input("image:AAAA");
+        p.on_input("image-end");
+        assert!(p.render().is_none(), "too short: the old picture stays");
+        p.on_input("image-start");
+        p.on_input("image:!!!!not base64!!!!");
+        p.on_input("image-end");
+        assert!(p.render().is_none(), "bad base64 cancels the load");
+        p.on_input("image-start");
+        let whole = vec![0u8; WIDTH * HEIGHT * 2];
+        p.on_input(&format!("image:{}", base64_of(&whole)));
+        p.on_input("image:AAAA");
+        p.on_input("image-end");
+        assert!(p.render().is_none(), "too much data cancels the load");
     }
 
     #[test]

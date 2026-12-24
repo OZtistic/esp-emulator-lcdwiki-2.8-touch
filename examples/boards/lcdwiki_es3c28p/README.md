@@ -30,6 +30,7 @@ From the LCDWIKI schematic and the ESP32-S3 IO resource allocation table in
 | | RST | 18 |
 | Codec (ES8311, addr 0x18) | SCL, SDA | 15, 16 |
 | | MCLK, BCLK, DOUT, LRCK, DIN | 4, 5, 8, 7, 6 |
+| Microphone (LMA2718B381) | MIC1 on the ES8311 (analog) | - |
 | Amplifier (FM8002E) | PA enable (SHUTDOWN, low = on) | 1 |
 | RGB LED (WS2812B) | DIN | 42 |
 | microSD (SDIO, slot 1) | CLK | 38 |
@@ -41,7 +42,11 @@ From the LCDWIKI schematic and the ESP32-S3 IO resource allocation table in
 | Battery sense | BAT_ADC (ADC1 channel 8) | 9 |
 
 GPIO8 is ESP data out to the codec (DSDIN). GPIO6 is ESP data in from the
-codec (ASDOUT), as in the LCDWIKI ESP-IDF and Arduino demos.
+codec (ASDOUT), as in the LCDWIKI ESP-IDF and Arduino demos. The demo
+firmware enables the microphone ADC and I2S receiver, but mutes the ES8311
+ADC serial output (register 0x0A bit 6). The codec state shows
+`mic-enabled=true mic-muted=true record-hz=16000`. The firmware's
+`audio::set_microphone_muted(bool)` function changes the mute.
 
 The LCD reset shares the chip reset pin (CHIP_PU), so it is not wired to the
 display part.
@@ -97,6 +102,9 @@ One command a line to the control channel, one answer a line:
 | `part list` | `ok display touch codec led battery` |
 | `part display render` | `ok HEX`: changed rows as RGBA, after the 8-byte header; `ok` alone when nothing changed |
 | `part display input redraw` | `ok`: the next `part display render` returns all 320 rows |
+| `part display input image-start` | `ok`: starts a picture, 240 x 320 RGB565, high byte first |
+| `part display input image:<base64>` | `ok`: adds a base64 chunk of the picture |
+| `part display input image-end` | `ok`: shows the whole picture; bad data or another size drops it |
 | `part display state` | `ok asleep=false backlight=true format=rgba-rows height=320 invert=true madctl=8 on=true width=240` |
 | `part touch state` | `ok in_reset=false touched=false`; while touched: `ok in_reset=false touched=true x=120 y=160` |
 | `part touch input tap:120,160` | `ok`: a finger down and up at x=120, y=160 |
@@ -105,10 +113,25 @@ One command a line to the control channel, one answer a line:
 | `part battery input set:voltage=3.6` | `ok`: sets the open-circuit cell voltage to 3.6 V; state becomes `battery_mv=3600 adc_mv=1800 ocv_mv=3600 load_ma=0 drop_mv=0` |
 | `part battery input set:load-ma=355` | `ok`: sets the load current (0 to 400 mA); the terminal voltage drops by load × internal resistance (with the default 150 mΩ: `drop_mv=53 battery_mv=3647 adc_mv=1824`) |
 | `part battery input set:resistance-mohm=150` | `ok`: sets the cell internal resistance (0 to 500 mΩ, default 150) |
+| `part codec state` | `ok amplifier=true level-dbfs=-99 mic-enabled=true mic-muted=true muted=false play-hz=16000 record-hz=16000 tone-hz=0 volume-db=0` after the melody; field order can change |
+| `part codec input set:tone-hz=440` | `ok`: sets the microphone test tone; it stays silent while `mic-muted=true` |
+| `part codec input set:mic-muted=0` | `ok`: unmutes the microphone (clears ES8311 register 0x0A bit 6); `=1` mutes it again |
 | `part clock` | `ok MS`: emulated time |
 
 The render header is four 16-bit little-endian values: first row, row count,
 width (240), height (320). Each pixel is red, green, blue, alpha.
+
+To show a PNG from `test-screens/`, keep the emulator running with
+`--control-tcp 127.0.0.1:5556` and run this from the fork root:
+
+```sh
+python3 scripts/show-es3c28p-screen.py --port 5556 \
+    test-screens/01-larky-test-pattern-color-bars.png
+```
+
+The tool converts the PNG to RGB565 and sends it in chunks. Add `--check` to
+read the frame back and compare it with the PNG. The firmware is not told
+about the picture, so the next touch redraws its own colour bars over it.
 
 ## Build the pieces yourself
 
@@ -136,10 +159,11 @@ The script:
 
 It exits non-zero if a part or firmware build fails, a `STAGE:` line is
 missing or out of order, an LCD frame is wrong, or `tone.wav` is missing or
-wrong. It checks all five part states, the colour-bar and touch marker
-frames, touch down and release, the battery voltage change, the LED colour,
-the SD mount and file, codec playback, and the 11 melody note pitches. The
-temporary folder is removed at the end.
+wrong. It checks all five part states, the colour-bar, touch marker and
+loaded-image frames, touch down and release, the battery voltage change,
+the LED colour, the SD mount and file, codec playback, the muted microphone
+state (`mic-enabled=true`, `mic-muted=true`, `record-hz=16000`), and the 11
+melody note pitches. The temporary folder is removed at the end.
 
 It needs Windows PowerShell, cargo with `wasm32-unknown-unknown`, ESP-IDF at
 `C:\esp\v6.1.1\esp-idf`, and WSL Debian with `python3` and `esp-emu` in

@@ -31,6 +31,10 @@ const REG_DAC_MUTE: usize = 0x31;
 const REG_DAC_VOLUME: usize = 0x32;
 const DAC_MUTED: u8 = 0x60;
 const VOLUME_0DB: i32 = 0xBF;
+/// ADC serial port control: bit 6 is SDP_OUT_MUTE, which mutes the samples
+/// the microphone sends while the ADC and I2S receiver keep running.
+const REG_ADC_SDP: usize = 0x0A;
+const ADC_MUTED: u8 = 0x40;
 /// The chip's identity, read only.
 const REG_ID1: usize = 0xFD;
 const REG_ID2: usize = 0xFE;
@@ -157,6 +161,16 @@ impl Es8311 {
         i32::from(self.regs[REG_DAC_VOLUME]) - VOLUME_0DB
     }
 
+    /// The ADC serial port output is muted by the firmware.
+    fn mic_muted(&self) -> bool {
+        self.regs[REG_ADC_SDP] & ADC_MUTED != 0
+    }
+
+    /// The microphone hardware runs: the chip receives a stream on ASDOUT.
+    fn mic_enabled(&self) -> bool {
+        self.record.is_some() && self.asdout.is_some()
+    }
+
     /// Whether anything reaches the speaker: not muted, and the amplifier on.
     fn audible(&self) -> bool {
         !self.muted() && self.amplifier_on()
@@ -179,6 +193,11 @@ impl Es8311 {
     /// `frames` of what the microphone hears, the same in every slot.
     fn microphone(&mut self, frame: audio::Frame, frames: usize) -> Vec<u8> {
         let mut pcm = vec![0; frames * frame.bytes()];
+        if self.mic_muted() {
+            // The ADC and receiver still run, but SDP_OUT_MUTE sends silence.
+            self.heard.clear();
+            return pcm;
+        }
         let peak = 32767.0 * 10f64.powf(TONE_DBFS / 20.0);
         // A tone above half the rate would come out at another pitch.
         let step = f64::from(self.tone_hz.min(frame.rate_hz / 2)) / f64::from(frame.rate_hz);
@@ -314,10 +333,18 @@ impl Device for Es8311 {
     }
 
     /// `set:tone-hz=<Hz>` puts a test tone on the microphone in place of
-    /// what a host feeds it; 0 takes it off.
+    /// what a host feeds it; 0 takes it off. `set:mic-muted=<0|1>` clears or
+    /// sets the ADC serial port mute bit, as the firmware's control does.
     fn on_input(&mut self, name: &str) {
         if let Some(("tone-hz", hz)) = set_value(name) {
             self.tone_hz = hz.round().clamp(0.0, 20_000.0) as u32;
+        }
+        if let Some(("mic-muted", value)) = set_value(name) {
+            if value != 0.0 {
+                self.regs[REG_ADC_SDP] |= ADC_MUTED;
+            } else {
+                self.regs[REG_ADC_SDP] &= !ADC_MUTED;
+            }
         }
     }
 
@@ -350,6 +377,8 @@ impl Device for Es8311 {
                 .set("amplifier", self.amplifier_on())
                 .set("play-hz", self.audio_rate(false))
                 .set("record-hz", self.audio_rate(true))
+                .set("mic-enabled", self.mic_enabled())
+                .set("mic-muted", self.mic_muted())
                 .set("tone-hz", self.tone_hz),
         )
     }
@@ -460,6 +489,37 @@ mod tests {
         assert!(sent.pcm[8..].iter().all(|b| *b == 0));
         assert!(c.poll(1_000).is_none(), "nothing more is due yet");
         assert_eq!(c.audio_rate(true), RATE);
+        let state = c.state().unwrap();
+        assert_eq!(
+            (state.get("mic-enabled"), state.get("mic-muted")),
+            (Some("true"), Some("false"))
+        );
+    }
+
+    #[test]
+    fn the_adc_mute_keeps_the_microphone_on_but_silent() {
+        let mut c = codec(false);
+        c.on_i2s_format(&format(true), 0);
+        c.audio_in(&[0x34, 0x12, 0xCC, 0xED]);
+        // 0x0A = 0x50: 32-bit I2S and SDP_OUT_MUTE, as the firmware writes.
+        i2c(&mut c, &[REG_ADC_SDP as u8, 0x50], 0);
+        let state = c.state().unwrap();
+        assert_eq!(
+            (state.get("mic-enabled"), state.get("mic-muted")),
+            (Some("true"), Some("true"))
+        );
+        let Some(Payload::I2sIn(sent)) = c.poll(0).and_then(|m| m.payload) else { panic!("samples") };
+        assert!(sent.pcm.iter().all(|b| *b == 0), "the muted microphone sends silence");
+        assert_eq!(c.audio_rate(true), RATE, "the receiver still runs while muted");
+
+        // The control unmutes it, and what the host feeds comes back out.
+        c.on_input("set:mic-muted=0");
+        assert_eq!(c.state().unwrap().get("mic-muted"), Some("false"));
+        c.audio_in(&[0x34, 0x12, 0xCC, 0xED]);
+        let Some(Payload::I2sIn(sent)) = c.poll(100_000_000).and_then(|m| m.payload) else { panic!("samples") };
+        assert_eq!(sent.pcm[..8], [0x34, 0x12, 0x34, 0x12, 0xCC, 0xED, 0xCC, 0xED]);
+        c.on_input("set:mic-muted=1");
+        assert_eq!(c.state().unwrap().get("mic-muted"), Some("true"));
     }
 
     #[test]

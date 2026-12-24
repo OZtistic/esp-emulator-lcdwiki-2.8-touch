@@ -74,6 +74,7 @@ private slots:
     void onBatteryLoadRequested(int ma);
     void onBatteryResistanceRequested(int mohm);
     void onAudioToneRequested(int hz);
+    void onAudioMicMuteRequested(bool muted);
     void onStateTimeout();
     void onFrameUpdate(const FrameUpdate& update);
     void onFrameTiming(double ms, double decodeMs, int firstRow, int rowCount);

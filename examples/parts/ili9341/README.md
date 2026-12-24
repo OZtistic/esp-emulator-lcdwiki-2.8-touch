@@ -46,7 +46,15 @@ shows `on`, `asleep`, `backlight`, `invert`, `madctl`, and `width=240`,
 
 The `redraw` input marks the whole panel changed, so the next `render`
 returns all rows. A viewer sends `part display input redraw` after it
-connects or reconnects. Other inputs do nothing.
+connects or reconnects.
+
+The `image-start`, `image:<base64>` and `image-end` inputs show a picture
+in the panel's memory. It is a whole 240 x 320 frame as RGB565, two bytes
+per pixel, high byte first, rows top to bottom. Split the bytes into chunks
+and send each chunk as base64 on an `image:` input between `image-start` and
+`image-end`. Bad base64, too much data or another size drops the picture,
+and the panel keeps what it showed. The next `render` returns all 320 rows. This changes the frame
+buffer only; the chip's firmware is not told. Other inputs do nothing.
 
 ## Wire it
 

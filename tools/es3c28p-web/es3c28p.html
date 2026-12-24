@@ -9,6 +9,9 @@
   <div class="brand">ESP-<span>ES3C28P</span></div>
   <div class="tag">ESP32-S3 firmware, unchanged, running in this tab</div>
   <button class="btn" id="start" title="Start the firmware and the five parts">Start</button>
+  <button class="btn" id="restart" disabled title="A chip reset, as the EN button">Restart</button>
+  <button class="btn" id="tap-center" disabled title="Touch the middle of the screen (120, 160)">Tap center</button>
+  <button class="btn" id="battery-36" disabled title="Set the battery rest voltage to 3.60 V">Battery 3.6 V</button>
   <span class="pill"><i class="dot" id="status-dot"></i><b id="status">idle</b></span>
   <span class="pill">screen <b id="fps">–</b></span>
 </header>
@@ -19,17 +22,58 @@
   <div class="col" id="left">
     <section class="card" data-wire="codec">
       <h2>Speaker <small>ES8311 · I2S · 0x18</small></h2>
-      <p class="note" id="codec-note">Waiting for Start.</p>
+      <div class="row">
+        <button class="btn" id="listen" disabled title="Play the codec output on this computer">Listen</button>
+        <div class="meter"><i id="level"></i></div>
+        <span class="val" id="level-val">–</span>
+      </div>
+      <p class="note" id="speaker-note">Silent until the firmware plays something.</p>
+      <p class="note" id="mic-note">Microphone: waiting for codec state.</p>
+      <div class="row">
+        <button class="btn small" id="mic-mute" disabled title="Mute or unmute the microphone (ES8311 ADC serial output)">Mute microphone</button>
+      </div>
     </section>
 
     <section class="card" data-wire="led">
       <h2>LED <small>WS2812 · GPIO 42</small></h2>
-      <p class="note" id="led-note">Waiting for Start.</p>
+      <div class="row">
+        <span class="swatch" id="led-swatch"></span>
+        <span class="hex" id="led-hex">Color: -</span>
+      </div>
+      <p class="note" id="led-note">State: - · Frames: - · Pixels: -</p>
     </section>
 
     <section class="card" data-wire="battery">
       <h2>Battery <small>ADC · GPIO 9</small></h2>
-      <p class="note" id="battery-note">Waiting for Start.</p>
+      <div class="row">
+        <span class="lbl">Rest</span>
+        <input type="range" id="battery-rest" min="3000" max="4200" step="10" value="3700" disabled
+               title="Cell rest voltage (3.00 to 4.20 V)">
+      </div>
+      <div class="row">
+        <button class="btn small" id="battery-idle" disabled>Idle 40 mA</button>
+        <button class="btn small" id="battery-wifi" disabled>Wi-Fi TX 355 mA</button>
+      </div>
+      <div class="row">
+        <span class="lbl">Load</span>
+        <input type="range" id="battery-load" min="0" max="400" step="5" value="0" disabled
+               title="Load current (0 to 400 mA)">
+        <span class="val" id="battery-load-val">0 mA</span>
+      </div>
+      <div class="row">
+        <span class="lbl">Internal resistance</span>
+        <input type="range" id="battery-res" min="0" max="500" step="10" value="150" disabled
+               title="Internal resistance (0 to 500 mOhm)">
+        <span class="val" id="battery-res-val">150 mOhm</span>
+      </div>
+      <div class="read">
+        <span id="battery-val">Battery: -</span>
+        <span id="adc-val">ADC: -</span>
+        <span id="drop-val">Drop: -</span>
+        <span id="rest-val" class="wide">Rest: 3.70 V (3700 mV)</span>
+      </div>
+      <p class="note">Recent samples (battery / ADC)</p>
+      <div class="samples" id="battery-samples">No samples yet.</div>
     </section>
   </div>
 
@@ -44,6 +88,9 @@
   <div class="col" id="right">
     <section class="card" data-wire="display">
       <h2>Display <small>ILI9341 · SPI</small></h2>
+      <div class="row">
+        <button class="btn small" id="save-png" disabled title="Save the screen as a PNG image">Save PNG</button>
+      </div>
       <p class="note" id="display-note">Waiting for Start.</p>
     </section>
 
@@ -51,11 +98,27 @@
       <h2>Touch <small>FT6336G · I2C</small></h2>
       <p class="note" id="touch-note">Waiting for Start.</p>
     </section>
+
+    <section class="card" data-wire="sd">
+      <h2>Storage <small>SD card · slot 1</small></h2>
+      <div class="row">
+        <button class="btn small" id="sd-pick" disabled title="Pick a FAT card image from this computer">Pick card image</button>
+        <button class="btn small" id="sd-save" disabled title="Save the card image as the firmware left it">Save image</button>
+        <input id="sd-file" type="file" accept=".img,.bin" hidden>
+      </div>
+      <p class="note" id="sd-note">No card. Pick a card image, then press Restart.</p>
+    </section>
   </div>
 </main>
 
 <details id="console" open>
   <summary>Console <span id="last-line"></span></summary>
+  <div id="console-bar">
+    <button class="btn small on" id="wrap-log" title="Wrap long lines on screen">Wrap</button>
+    <button class="btn small" id="pause-log" title="Freeze the log on screen">Pause log</button>
+    <button class="btn small" id="clear-log" title="Remove all log lines">Clear</button>
+    <button class="btn small" id="save-log" title="Save the UART log to a text file">Save...</button>
+  </div>
   <div id="log"></div>
 </details>
 

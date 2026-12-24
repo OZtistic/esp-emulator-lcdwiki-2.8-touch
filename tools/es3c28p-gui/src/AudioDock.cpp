@@ -2,6 +2,7 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -24,6 +25,7 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
     m_amplifierLabel = new QLabel(panel);
     m_playLabel = new QLabel(panel);
     m_recordLabel = new QLabel(panel);
+    m_micLabel = new QLabel(panel);
     m_toneLabel = new QLabel(panel);
     layout->addWidget(m_stateLabel);
     layout->addWidget(m_levelLabel);
@@ -32,11 +34,16 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
     layout->addWidget(m_amplifierLabel);
     layout->addWidget(m_playLabel);
     layout->addWidget(m_recordLabel);
+    layout->addWidget(m_micLabel);
     layout->addWidget(m_toneLabel);
 
     m_liveLabel = new QLabel(panel);
     m_liveLabel->setWordWrap(true);
     layout->addWidget(m_liveLabel);
+
+    m_micButton = new QPushButton(tr("Mute microphone"), panel);
+    m_micButton->setToolTip(tr("Mute or unmute the microphone (ES8311 ADC serial output)"));
+    layout->addWidget(m_micButton);
 
     QHBoxLayout* toneRow = new QHBoxLayout();
     toneRow->addWidget(new QLabel(tr("Test tone"), panel));
@@ -46,7 +53,7 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
     m_toneBox->setSuffix(QStringLiteral(" Hz"));
     m_toneBox->setSpecialValueText(tr("Off"));
     m_toneBox->setKeyboardTracking(false);
-    m_toneBox->setToolTip(tr("Microphone test tone (0 = off, up to 8000 Hz)"));
+    m_toneBox->setToolTip(tr("Microphone test tone (0 = off, up to 8000 Hz; blocked while muted)"));
     toneRow->addWidget(m_toneBox, 1);
     layout->addLayout(toneRow);
     layout->addStretch(1);
@@ -57,11 +64,20 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
             emit toneRequested(hz);
         }
     });
+    connect(m_micButton, &QPushButton::clicked, this, [this] {
+        if (m_micButton->isEnabled()) {
+            emit micMuteRequested(!m_micMuted);
+        }
+    });
 
     reset();
 }
 
 void AudioDock::reset() {
+    m_connected = false;
+    m_micMuted = false;
+    m_micButton->setEnabled(false);
+    m_micButton->setText(tr("Mute microphone"));
     m_toneBox->setEnabled(false);
     const QSignalBlocker blocker(m_toneBox);
     m_toneBox->setValue(0);
@@ -72,6 +88,7 @@ void AudioDock::reset() {
     m_amplifierLabel->setText(tr("Amplifier: -"));
     m_playLabel->setText(tr("Play rate: -"));
     m_recordLabel->setText(tr("Record rate: -"));
+    m_micLabel->setText(tr("Microphone: -"));
     m_toneLabel->setText(tr("Mic tone: -"));
     m_liveLabel->setText(tr("Live audio: -"));
 }
@@ -85,7 +102,7 @@ void AudioDock::setConnected(bool connected) {
         reset();
         return;
     }
-    m_toneBox->setEnabled(true);
+    m_connected = true;
 }
 
 void AudioDock::setState(const AudioState& state) {
@@ -101,6 +118,14 @@ void AudioDock::setState(const AudioState& state) {
     m_recordLabel->setText(state.recordHz > 0
                                ? tr("Record rate: %1 Hz").arg(state.recordHz)
                                : tr("Record rate: off"));
+    m_micLabel->setText(state.micEnabled
+                            ? (state.micMuted ? tr("Microphone: enabled, muted")
+                                              : tr("Microphone: enabled"))
+                            : tr("Microphone: off"));
+    m_micMuted = state.micMuted;
+    m_micButton->setEnabled(m_connected && state.micEnabled);
+    m_micButton->setText(state.micMuted ? tr("Unmute microphone") : tr("Mute microphone"));
+    m_toneBox->setEnabled(m_connected && !state.micMuted);
     m_toneLabel->setText(state.toneHz > 0 ? tr("Mic tone: %1 Hz").arg(state.toneHz)
                                           : tr("Mic tone: off"));
     if (!m_toneBox->hasFocus() && state.toneHz <= m_toneBox->maximum() &&

@@ -256,7 +256,8 @@ void testAudioStateParsing() {
     AudioState state;
     const QString good = QStringLiteral(
         "ok playing=false level-dbfs=-99 volume-db=0 muted=false "
-        "amplifier=true play-hz=16000 record-hz=16000 tone-hz=0");
+        "amplifier=true play-hz=16000 record-hz=16000 mic-enabled=true "
+        "mic-muted=true tone-hz=0");
     CHECK(parseAudioState(good, &state));
     CHECK(!state.playing);
     CHECK(state.levelDbfs == -99);
@@ -265,11 +266,14 @@ void testAudioStateParsing() {
     CHECK(state.amplifier);
     CHECK(state.playHz == 16000);
     CHECK(state.recordHz == 16000);
+    CHECK(state.micEnabled);
+    CHECK(state.micMuted);
     CHECK(state.toneHz == 0);
 
     CHECK(parseAudioState(
         QStringLiteral("ok tone-hz=440 record-hz=48000 amplifier=false play-hz=0 "
-                       "level-dbfs=-12 volume-db=-6.5 muted=true playing=true"),
+                       "level-dbfs=-12 volume-db=-6.5 muted=true playing=true "
+                       "mic-enabled=false mic-muted=false"),
         &state));
     CHECK(state.playing);
     CHECK(state.levelDbfs == -12);
@@ -278,6 +282,8 @@ void testAudioStateParsing() {
     CHECK(!state.amplifier);
     CHECK(state.playHz == 0);
     CHECK(state.recordHz == 48000);
+    CHECK(!state.micEnabled);
+    CHECK(!state.micMuted);
     CHECK(state.toneHz == 440);
 
     const auto bad = [&](const QString& from, const QString& to) {
@@ -321,6 +327,14 @@ void testAudioStateParsing() {
                            &state));
     CHECK(!parseAudioState(bad(QStringLiteral("tone-hz=0"),
                                QStringLiteral("tone-hz=20001")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("mic-enabled=true"),
+                               QStringLiteral("mic-enabled=yes")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("mic-muted=true"),
+                               QStringLiteral("mic-muted=maybe")),
+                           &state));
+    CHECK(!parseAudioState(bad(QStringLiteral("mic-muted=true"), QString()),
                            &state));
     CHECK(!parseAudioState(good + QStringLiteral(" junk"), &state));
     CHECK(state.levelDbfs == 42);
@@ -463,7 +477,8 @@ void testLiveAudioSampleRate() {
     AudioState state;
     CHECK(parseAudioState(QStringLiteral(
               "ok playing=true level-dbfs=-12 volume-db=0 muted=false "
-              "amplifier=true play-hz=48000 record-hz=16000 tone-hz=0"),
+              "amplifier=true play-hz=48000 record-hz=16000 mic-enabled=true "
+              "mic-muted=true tone-hz=0"),
           &state));
     CHECK(rate.updateFromCodec(state.playHz));
     CHECK(rate.hasReport());
@@ -473,7 +488,8 @@ void testLiveAudioSampleRate() {
 
     CHECK(parseAudioState(QStringLiteral(
               "ok playing=false level-dbfs=-99 volume-db=-20 muted=true "
-              "amplifier=false play-hz=0 record-hz=0 tone-hz=0"),
+              "amplifier=false play-hz=0 record-hz=0 mic-enabled=false "
+              "mic-muted=false tone-hz=0"),
           &state));
     CHECK(!rate.updateFromCodec(state.playHz));
     CHECK(rate.rate() == 48000);

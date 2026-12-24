@@ -17,11 +17,15 @@ constexpr uint32_t kRate = 16000;
 // 32-bit stereo slots: the ES8311 takes the left slot, as the emulator's
 // codec part reads it.
 constexpr int kBlockFrames = 256;
+// ES8311 ADC serial port (0x0A): 32-bit I2S data, plus bit 6 to mute it.
+constexpr uint8_t kAdcSdp = 0x10;
+constexpr uint8_t kAdcMute = 0x40;
 
 // Full ES8311 setup from Espressif's esp_codec_dev ES8311 driver, for:
 // - slave I2S, MCLK from the MCLK pin (4.096 MHz = 256 x 16 kHz)
 // - 32-bit I2S words
 // - DAC playback at 0 dB
+// - ADC and microphone on, with the ADC serial output muted
 // The firmware starts the I2S clocks before this sequence so the codec has
 // MCLK and BCLK during power-up.
 struct RegisterWrite {
@@ -51,7 +55,7 @@ constexpr RegisterWrite kCodecSetup[] = {
     {0x1C, 0x6A},  // ADC DC offset cancel
     {0x44, 0x58},  // internal reference for ADC left and DAC right
     {0x09, 0x10},  // DAC serial port: left channel, 32-bit, I2S
-    {0x0A, 0x10},  // ADC serial port: 32-bit, I2S
+    {0x0A, kAdcSdp | kAdcMute},  // ADC serial port: 32-bit, I2S, serial output muted
     {0x04, 0x20},  // DAC OSR 128 x Fs
     {0x07, 0x00},  // LRCK divider high byte
     {0x08, 0xFF},  // LRCK divider low byte
@@ -82,6 +86,24 @@ constexpr Note kMelody[] = {
 
 i2c_master_dev_handle_t s_codec = nullptr;
 i2s_chan_handle_t s_tx = nullptr;
+i2s_chan_handle_t s_rx = nullptr;
+
+// Read the I2S receiver and throw the samples away. The microphone ADC runs
+// while muted, and a receiver that nobody reads backs up and overflows its
+// DMA buffers.
+void rx_drain_task(void *)
+{
+    static int32_t rx_block[kBlockFrames * 2];
+    for (;;) {
+        std::size_t got = 0;
+        esp_err_t err = i2s_channel_read(s_rx, rx_block, sizeof(rx_block), &got,
+                                         pdMS_TO_TICKS(1000));
+        if (err != ESP_OK) {
+            // A timeout is normal; try again a little later.
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+}
 
 esp_err_t codec_write(uint8_t reg, uint8_t value)
 {
@@ -96,6 +118,12 @@ esp_err_t set_amplifier(bool on)
 }
 
 }  // namespace
+
+esp_err_t set_microphone_muted(bool muted)
+{
+    // Keep the ADC and I2S receiver on; bit 6 mutes only the ADC serial output.
+    return codec_write(0x0A, kAdcSdp | (muted ? kAdcMute : 0));
+}
 
 esp_err_t init(i2c_master_bus_handle_t bus)
 {
@@ -116,9 +144,10 @@ esp_err_t init(i2c_master_bus_handle_t bus)
     if (err != ESP_OK) return err;
 
     // Start the I2S clocks first: MCLK = 16 kHz x 256 = 4.096 MHz.
+    // Full duplex: the receiver enables the microphone path on DIN (GPIO 6).
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan_cfg.auto_clear = true;
-    err = i2s_new_channel(&chan_cfg, &s_tx, nullptr);
+    err = i2s_new_channel(&chan_cfg, &s_tx, &s_rx);
     if (err != ESP_OK) return err;
 
     i2s_std_config_t std_cfg = {};
@@ -132,8 +161,16 @@ esp_err_t init(i2c_master_bus_handle_t bus)
     std_cfg.gpio_cfg.din = static_cast<gpio_num_t>(board::I2S_DIN);
     err = i2s_channel_init_std_mode(s_tx, &std_cfg);
     if (err != ESP_OK) return err;
+    err = i2s_channel_init_std_mode(s_rx, &std_cfg);
+    if (err != ESP_OK) return err;
     err = i2s_channel_enable(s_tx);
     if (err != ESP_OK) return err;
+    err = i2s_channel_enable(s_rx);
+    if (err != ESP_OK) return err;
+    // Keep the receiver drained for as long as it runs.
+    if (xTaskCreate(rx_drain_task, "audio_rx", 2048, nullptr, 5, nullptr) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
 
     // Reset the codec, then write the full clock and analog setup.
     err = codec_write(0x00, 0x1F);

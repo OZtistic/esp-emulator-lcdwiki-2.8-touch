@@ -5,14 +5,15 @@ Run this inside WSL from a staged folder that has:
   lcdwiki_es3c28p_demo.bin, board.json, card.img and the five *.wasm parts.
 
 It starts esp-emu, drives the control channel, and checks UART stages,
-LCD frames, touch, battery, LED, codec, SD card and the recorded melody.
-Exit status 0 means every check passed.
+LCD frames, touch, battery, LED, codec (speaker and muted microphone),
+SD card and the recorded melody. Exit status 0 means every check passed.
 """
 
 from __future__ import annotations
 
 import argparse
 import array
+import base64
 import math
 from pathlib import Path
 import re
@@ -108,6 +109,29 @@ def make_marker_rows(x: int, y: int) -> bytes:
 TOUCH_X, TOUCH_Y = 120, 160
 EXPECTED_MARKER_ROWS = make_marker_rows(TOUCH_X, TOUCH_Y)
 EXPECTED_RESTORED_ROWS = b"".join(BASE_ROWS[TOUCH_Y - 7:TOUCH_Y + 8])
+
+
+def make_image_pixels() -> bytes:
+    """A 240 x 320 RGB565 picture: four quadrants, high byte first."""
+    row_top = b"".join(
+        bytes((0xF8, 0x00)) if x < W // 2 else bytes((0x07, 0xE0))
+        for x in range(W))
+    row_bot = b"".join(
+        bytes((0x00, 0x1F)) if x < W // 2 else bytes((0xFF, 0xFF))
+        for x in range(W))
+    return row_top * (H // 2) + row_bot * (H - H // 2)
+
+
+def make_image_rows() -> bytes:
+    row_top = b"".join(
+        rgba565(0xF800 if x < W // 2 else 0x07E0) for x in range(W))
+    row_bot = b"".join(
+        rgba565(0x001F if x < W // 2 else 0xFFFF) for x in range(W))
+    return row_top * (H // 2) + row_bot * (H - H // 2)
+
+
+IMAGE_PIXELS = make_image_pixels()
+EXPECTED_IMAGE_ROWS = make_image_rows()
 
 
 class CheckFailure(Exception):
@@ -254,13 +278,21 @@ def wait_touch_state(ctrl: Control, touched: bool, timeout: float = 1.5) -> str:
     return reply
 
 
-def wait_battery_state(ctrl: Control, expected: str,
+def battery_matches(fields: dict[str, str], adc: str, battery: str) -> bool:
+    return (fields.get("adc_mv") == adc and
+            fields.get("battery_mv") == battery and
+            fields.get("ocv_mv") == battery and
+            fields.get("load_ma") == "0" and
+            fields.get("drop_mv") == "0")
+
+
+def wait_battery_state(ctrl: Control, adc: str, battery: str,
                        timeout: float = 1.0) -> str:
     deadline = time.monotonic() + timeout
     reply = ""
     while time.monotonic() < deadline:
         reply = ctrl.cmd("part battery state")
-        if reply == expected:
+        if battery_matches(parse_fields(reply), adc, battery):
             return reply
         time.sleep(0.02)
     return reply
@@ -456,6 +488,15 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
             checks.check(playing_fields.get("muted") == "false",
                          "codec is not muted",
                          f"got {playing_fields.get('muted')!r}")
+            checks.check(playing_fields.get("record-hz") == "16000",
+                         "microphone receiver runs at 16000 Hz",
+                         f"got {playing_fields.get('record-hz')!r}")
+            checks.check(playing_fields.get("mic-enabled") == "true",
+                         "microphone hardware is enabled",
+                         f"got {playing_fields.get('mic-enabled')!r}")
+            checks.check(playing_fields.get("mic-muted") == "true",
+                         "microphone is muted",
+                         f"got {playing_fields.get('mic-muted')!r}")
             try:
                 level = float(playing_fields.get("level-dbfs", "-999"))
             except ValueError:
@@ -483,7 +524,7 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
                      "touch state starts released", f"got {reply!r}")
 
         reply = ctrl.cmd("part battery state")
-        checks.check(reply == "ok adc_mv=1850 battery_mv=3700",
+        checks.check(battery_matches(parse_fields(reply), "1850", "3700"),
                      "battery state starts at 1850/3700 mV", f"got {reply!r}")
 
         reply = ctrl.cmd("part led state")
@@ -499,8 +540,29 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
                      codec.get("play-hz") == "16000" and
                      codec.get("muted") == "false" and
                      codec.get("amplifier") == "true" and
-                     codec.get("volume-db") == "0",
-                     "codec stopped after the melody, still at 16000 Hz",
+                     codec.get("volume-db") == "0" and
+                     codec.get("record-hz") == "16000" and
+                     codec.get("mic-enabled") == "true" and
+                     codec.get("mic-muted") == "true",
+                     "codec stopped after the melody; microphone stays on and muted",
+                     f"got {reply!r}")
+
+        reply = ctrl.cmd("part codec input set:mic-muted=0")
+        checks.check(reply == "ok", "codec microphone can be unmuted", f"got {reply!r}")
+        reply = ctrl.cmd("part codec state")
+        fields = parse_fields(reply)
+        checks.check(fields.get("mic-enabled") == "true" and
+                     fields.get("mic-muted") == "false",
+                     "codec state shows the microphone on after unmute",
+                     f"got {reply!r}")
+        reply = ctrl.cmd("part codec input set:mic-muted=1")
+        checks.check(reply == "ok", "codec microphone can be muted again",
+                     f"got {reply!r}")
+        reply = ctrl.cmd("part codec state")
+        fields = parse_fields(reply)
+        checks.check(fields.get("mic-enabled") == "true" and
+                     fields.get("mic-muted") == "true",
+                     "codec state shows the microphone muted again",
                      f"got {reply!r}")
 
         # Initial full frame: 8 colour bars inside a 3-pixel white border.
@@ -575,12 +637,41 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
                          "touch up restores the colour bars under the marker",
                          f"frame is {len(frame.pixels)} bytes")
 
+        # Display image input: a whole RGB565 picture arrives in chunks.
+        reply = ctrl.cmd("part display input image-start")
+        checks.check(reply == "ok", "display image input starts",
+                     f"got {reply!r}")
+        for offset in range(0, len(IMAGE_PIXELS), 3072):
+            chunk = base64.b64encode(
+                IMAGE_PIXELS[offset:offset + 3072]).decode("ascii")
+            reply = ctrl.cmd("part display input image:" + chunk)
+            if reply != "ok":
+                break
+        checks.check(reply == "ok", "display image chunks are accepted",
+                     f"got {reply!r}")
+        reply = ctrl.cmd("part display input image-end")
+        checks.check(reply == "ok", "display image input ends",
+                     f"got {reply!r}")
+        ctrl.cmd("part display input redraw")
+        reply = ctrl.cmd("part display render")
+        frame = parse_render(reply)
+        if frame is None:
+            checks.check(False, "display shows the loaded image",
+                         "got 'ok' (no changed rows)")
+        else:
+            checks.check(frame.first == 0 and frame.count == H,
+                         "loaded image frame covers all 320 rows",
+                         f"first={frame.first}, count={frame.count}")
+            checks.check(frame.pixels == EXPECTED_IMAGE_ROWS,
+                         "loaded image frame matches the RGB565 picture",
+                         f"frame is {len(frame.pixels)} bytes")
+
         # Battery: change the cell voltage; the firmware re-reads every 5 s.
         reply = ctrl.cmd("part battery input set:voltage=3.6")
         checks.check(reply == "ok", "battery voltage can be set to 3.6 V",
                      f"got {reply!r}")
-        reply = wait_battery_state(ctrl, "ok adc_mv=1800 battery_mv=3600")
-        checks.check(reply == "ok adc_mv=1800 battery_mv=3600",
+        reply = wait_battery_state(ctrl, "1800", "3600")
+        checks.check(battery_matches(parse_fields(reply), "1800", "3600"),
                      "battery part reads 1800/3600 mV after the change",
                      f"got {reply!r}")
         wait_log_check(checks, proc, log_path,
@@ -588,7 +679,7 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
                        "UART logs BATTERY: adc_mv=1800 battery_mv=3600",
                        "the changed battery UART line")
         reply = ctrl.cmd("part battery state")
-        checks.check(reply == "ok adc_mv=1800 battery_mv=3600",
+        checks.check(battery_matches(parse_fields(reply), "1800", "3600"),
                      "battery state stays at 1800/3600 mV",
                      f"got {reply!r}")
 

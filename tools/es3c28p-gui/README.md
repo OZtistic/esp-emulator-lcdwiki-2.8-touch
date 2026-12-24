@@ -52,7 +52,8 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 - battery state reply parsing (`adc_mv`, `battery_mv`, field order, bad
   replies);
 - audio codec state reply parsing (`playing`, level, volume, mute, amplifier,
-  rates, microphone tone, field order, bad replies), PCM WAV header parsing
+  rates, microphone enabled and muted state, microphone tone, field order,
+  bad replies), PCM WAV header parsing
   (format fields, missing chunks, malformed headers), and live audio
   sample-rate fallback and codec play-rate updates;
 - LED state reply parsing (`frames`, `pixels`, pixel colors, field order, bad
@@ -181,12 +182,17 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 - **Audio dock**: shows the ES8311 codec state from `part codec state`,
   which it polls every 500 ms. It shows `State: playing` or `State: silent`,
   the level in dBFS, the volume in dB, mute and amplifier state, the play and
-  record rates, and the microphone tone. **Test tone** sets a microphone tone
-  from 0 to 8000 Hz; 0 is `Off`. A change sends `part codec input
-  set:tone-hz=<Hz>` and reads the state again. The control is disabled until
-  the control channel connects. Start clears the tone. Attach clears the
-  dock, then shows the attached emulator's current state and tone. Stop or
-  a control disconnect resets the labels and disables the control. For a
+  record rates, the microphone state, and the microphone tone. It shows
+  `Microphone: enabled, muted` while the firmware keeps the microphone
+  hardware on and muted. The microphone button shows **Unmute microphone**
+  or **Mute microphone**, sends `part codec input set:mic-muted=0` or `=1`,
+  and reads the state again. It is disabled when the microphone is off.
+  **Test tone** sets a microphone tone from 0 to
+  8000 Hz; 0 is `Off`. A change sends `part codec input set:tone-hz=<Hz>` and
+  reads the state again. The control is disabled until the control channel
+  connects, and while the microphone is muted. Start clears the tone. Attach
+  clears the dock, then shows the attached emulator's current state and tone.
+  Stop or a control disconnect resets the labels and disables the control. For a
   local Start, the wrapper passes `--part-wav codec=<temp WAV>` to esp-emu and
   plays the growing mono 16-bit PCM file on the default Windows audio device
   with a WaveOut sink. It waits for the first valid codec play rate from
@@ -327,5 +333,6 @@ dock layout are saved with `QSettings` (organization
 - Wi-Fi controls or live Bluetooth link state (esp-emu 1.6.0 logs the
   SoftAP configuration and BLE interception lines, not association or
   connection state).
-- Microphone WAV file input (the audio dock can inject a test tone only).
+- Microphone WAV file input (the audio dock can inject a test tone only;
+  the firmware keeps the microphone muted).
 - Flashing the real board.

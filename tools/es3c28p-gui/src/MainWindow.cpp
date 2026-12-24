@@ -286,6 +286,7 @@ void MainWindow::setupUi() {
     m_audioDock = new AudioDock(this);
     addDockWidget(Qt::LeftDockWidgetArea, m_audioDock);
     connect(m_audioDock, &AudioDock::toneRequested, this, &MainWindow::onAudioToneRequested);
+    connect(m_audioDock, &AudioDock::micMuteRequested, this, &MainWindow::onAudioMicMuteRequested);
     m_radioDock = new RadioDock(this);
     addDockWidget(Qt::LeftDockWidgetArea, m_radioDock);
     splitDockWidget(m_audioDock, m_radioDock, Qt::Vertical);
@@ -1235,6 +1236,14 @@ void MainWindow::onAudioToneRequested(int hz) {
         return;
     }
     sendControl(QStringLiteral("part codec input set:tone-hz=") + QString::number(hz));
+    requestAudioState();
+}
+
+void MainWindow::onAudioMicMuteRequested(bool muted) {
+    if (!m_controlConnected) {
+        return;
+    }
+    sendControl(QStringLiteral("part codec input set:mic-muted=%1").arg(muted ? 1 : 0));
     requestAudioState();
 }
 

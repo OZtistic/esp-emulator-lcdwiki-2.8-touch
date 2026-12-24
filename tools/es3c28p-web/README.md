@@ -2,7 +2,8 @@
 
 A static browser page for the ES3C28P board. The page runs the demo firmware
 inside the emulator's WebAssembly build. It uses five part workers: display,
-touch, codec, LED, and battery. This is milestone M0: run and show.
+touch, codec, LED, and battery. This is milestone M1: run, show, and use the
+board controls.
 
 The page is independent of the Qt desktop app in `tools/es3c28p-gui/`. It
 uses only the shared board file, firmware image, part `.wasm` files, and the
@@ -14,13 +15,28 @@ The page copies the layout of the supplier's board page
 (`mosaico/index.html` in the esp-emu v1.6.0 release), with the same look and
 parts:
 
-- Top bar: `ESP-ES3C28P` brand, a tag line, the **Start** button, a status
+- Top bar: `ESP-ES3C28P` brand, a tag line, the **Start** and **Restart**
+  buttons, the **Tap center** and **Battery 3.6 V** quick actions, a status
   pill, and a screen pill in frames per second.
 - Stage: the board in the middle, with the 240 x 320 LCD in a white body.
   Click or drag on the LCD to touch. Part cards sit around the board:
-  Speaker, LED, and Battery on the left; Display and Touch on the right.
-  Lines join each card to the board.
-- Console at the bottom: the UART log, with the last line in the header.
+  Speaker, LED, and Battery on the left; Display, Touch, and Storage on the
+  right. Lines join each card to the board.
+  - Speaker: **Listen** button, level meter, codec note, microphone
+    status, and a **Mute microphone** / **Unmute microphone** button that
+    sends `set:mic-muted=0` or `=1` to the codec part. The firmware starts
+    with the microphone on and muted. There is no microphone capture.
+  - LED: colour swatch, hex colour, state, frames, and pixels.
+  - Battery: rest voltage slider (3.00 to 4.20 V, 10 mV steps), **Idle
+    40 mA** and **Wi-Fi TX 355 mA** presets, load slider (0 to 400 mA,
+    5 mA steps), internal resistance slider (0 to 500 mOhm, 10 mOhm
+    steps), readback (battery, ADC, drop, rest), and the six newest
+    changed samples (battery / ADC).
+  - Display: **Save PNG** button.
+  - Storage: **Pick card image** and **Save image** buttons, with the
+    mount report.
+- Console at the bottom: the UART log, with the last line in the header and
+  a bar for **Wrap**, **Pause log**, **Clear**, and **Save...**.
 
 At narrow widths, below 1230 px, the board goes on top and the cards sit
 under it in two columns.
@@ -55,31 +71,51 @@ Open <http://127.0.0.1:8080/es3c28p.html> in a browser and click **Start**.
 The server listens on `127.0.0.1` only. It sends `Cache-Control: no-store`
 and the correct MIME type for `.wasm` files.
 
-## Manual check list for M0
+## Manual check list for M1
 
-1. Click **Start**. The status pill goes from `idle` to `loading` and then
-   `running` with a green dot. Each card note goes from `Waiting for Start.`
-   to `Ready.`.
-2. The console shows `board: display, touch, codec, led, battery attached`,
-   then the firmware lines `STAGE: boot`, `STAGE: display ready`,
-   `STAGE: touch ready`, `STAGE: audio ready`, `STAGE: led ready`,
-   `STAGE: led set`, `STAGE: tone done`, `STAGE: sd ready` or `SD: no card`,
-   `STAGE: battery ready`, and `STAGE: ready`.
-3. The LCD shows the eight colour bars and the white border.
-4. Press and drag on the LCD. A marker appears on the screen, the log
-   shows `TOUCH: x=.. y=..` lines, and the Touch wire lights up. Release the
-   pointer to see `TOUCH: released`.
-5. The screen pill shows frames per second, for example `20 fps`.
+1. Click **Start**. The status pill goes to `running` with a green dot,
+   Display and Touch show `Ready.`, and the five cards fill in.
+2. The LCD shows the colour bars and the white border. The log shows the
+   firmware lines with colours: `STAGE:` green (`STAGE: ready` bold),
+   `TOUCH:` blue, `SD:` purple, `BATTERY:` orange, `E (` and warning
+   lines yellow, error-word lines red and bold, and the `board:` line dim.
+3. Speaker: click **Listen**. The button changes to `Listening`. Click it
+   again to stop. The meter and note follow the codec state. The microphone
+   line shows `Microphone: enabled at 16 kHz, muted.`
+4. LED: the swatch shows the pixel colour with its `Color: #rrggbb` hex
+   value, and the note shows state, frames, and pixels.
+5. Battery: click **Wi-Fi TX 355 mA**. Load shows `355 mA`. With rest
+   3.70 V and 150 mOhm, readback shows `Battery: 3647 mV`,
+   `ADC: 1824 mV`, `Drop: 53 mV`, and a new top sample
+   `HH:MM:SS 3647 / 1824 mV`. The rest slider moves to the loaded value.
+6. Battery: click **Idle 40 mA** (`Drop: 6 mV`) and drag the sliders.
+   Samples stay newest on top and stop at six.
+7. Battery: click **Battery 3.6 V**. Rest shows `3.60 V (3600 mV)` and the
+   readback follows the new voltage.
+8. Click **Tap center**. The log shows `TOUCH: x=120 y=160` and
+   `TOUCH: released`.
+9. Storage: click **Pick card image**, choose a FAT card image, and read
+   the note. Click **Restart**. The log shows `chip reset`, then
+   `SD: mounted <n> MiB` and `SD: file <name>`; the note shows
+   `Mounted: yes`. **Save image** downloads the card image.
+10. Click **Save PNG**. The browser downloads a 240 x 320 PNG of the
+    screen.
+11. Console: **Pause log** holds new lines; **Resume log** shows them.
+    **Wrap** turns line wrap on and off. **Clear** empties the log.
+    **Save...** downloads the UART log as `es3c28p-uart-<time>.log`.
+12. Press and drag on the LCD. The marker appears, the log shows `TOUCH:`
+    lines, and the Touch wire lights up.
 
 Without a picked card image, the firmware prints `SD: no card (...)` and
 continues. The page does not bundle or make a card image.
 
-## M0 scope
+## M1 scope
 
-M0 has the LCD canvas, touch input, the UART log, the status pill, the
-screen pill, and the five parts. The other M1 controls
-(battery, LED, audio Listen, SD card picker, Save PNG, more log controls,
-and quick actions) are not in this version yet.
+M1 adds the Battery panel with load-drop controls and samples, the LED
+swatch, Listen-only audio with microphone status (enabled and muted), the
+SD card picker and Save image, Save PNG, log colour, wrap, pause, clear and
+save, Tap center, Battery 3.6 V, and Restart. Zoom controls, microphone
+input or a test tone, and a Wi-Fi relay are not in this version.
 
 ## Files
 

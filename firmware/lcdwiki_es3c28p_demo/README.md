@@ -9,9 +9,12 @@ written in C++26 (the ESP-IDF default for chip targets).
    from `docs/ILI9341V_Init.txt`, MADCTL `0x08` (portrait, 240 x 320, BGR),
    RGB565, display on, backlight on. Draws colour bars and a white border.
 2. Sets up the FT6336G on I2C (address 0x38), pulses its reset pin and waits.
-3. Sets up the ES8311 codec on I2C (address 0x18), the I2S transmitter
-   (16 kHz, 32-bit stereo slots) and the FM8002E enable pin (GPIO 1, low =
-   amplifier on). Plays a short melody of about 3.8 s.
+3. Sets up the ES8311 codec on I2C (address 0x18), the full-duplex I2S port
+   (16 kHz, 32-bit stereo slots), the FM8002E enable pin (GPIO 1, low =
+   amplifier on) and the microphone. The microphone ADC and receiver (GPIO 6)
+   are on, but the ES8311 ADC serial output mute keeps them silent. A
+   background task reads and discards the I2S receiver samples, so the
+   receive path never backs up. Plays a short melody of about 3.8 s.
 4. Drives the WS2812B LED on GPIO 42 through RMT: dim green.
 5. Mounts the microSD card's FAT filesystem on `/sdcard` over the SDMMC host
    (slot 1, 4-bit: CLK 38, CMD 40, D0 39, D1 41, D2 48, D3 47). Prints the
@@ -59,7 +62,7 @@ control channel.
 | `main/board.hpp` | Pin map of the ES3C28P. |
 | `main/lcd.cpp` | SPI bus, panel IO, init list, test pattern, markers, frame flush. |
 | `main/touch.cpp` | FT6336G reset and touch report reads. |
-| `main/audio.cpp` | ES8311 setup, I2S melody. |
+| `main/audio.cpp` | ES8311 setup, microphone mute control, I2S melody. |
 | `main/led.cpp` | WS2812B RMT encoder. |
 | `main/storage.cpp` | microSD mount over SDMMC and root folder listing. |
 | `main/battery.cpp` | Battery sense ADC setup, calibration, divider scaling. |
@@ -108,9 +111,12 @@ esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin \
 - Portrait orientation: MADCTL `0x08` makes the LCD 240 x 320, and the touch
   controller's native 240 x 320 coordinates are used 1:1.
 - The ES8311 setup follows Espressif's `esp_codec_dev` driver: slave I2S,
-  MCLK 4.096 MHz (256 x 16 kHz), 32-bit I2S words and DAC playback at 0 dB.
-  The emulator codec part needs only the DAC mute and volume registers. The
-  other writes are harmless there.
+  MCLK 4.096 MHz (256 x 16 kHz), 32-bit I2S words, DAC playback at 0 dB,
+  and the ADC/microphone on with `SDP_OUT_MUTE` (register 0x0A bit 6) set.
+  `audio::set_microphone_muted(bool)` changes the bit. The task `audio_rx`
+  reads the I2S receiver and discards the samples while it runs. The
+  emulator codec part models the DAC mute and volume and the ADC serial port
+  mute; the other writes are harmless there.
 - The amplifier's enable pin is active low on the board. The emulator's
   `es8311` part reads its `PA` pin as active high, so `board.json` leaves it
   out.

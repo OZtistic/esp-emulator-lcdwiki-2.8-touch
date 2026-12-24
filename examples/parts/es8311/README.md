@@ -15,7 +15,8 @@ the [ESP-Mosaico board](../../boards/mosaico/README.md).
   slot, at the DAC volume (`32h`, 0.5 dB a step, `BFh` is 0 dB), silent
   while the DAC is muted (`31h`) or the amplifier's enable pin is low.
 - **Hearing.** What the microphone hears goes back to the chip in every
-  slot of the frame, at the rate and width the firmware set.
+  slot of the frame, at the rate and width the firmware set. The ADC serial
+  port mute (`0Ah` bit 6) keeps the receiver and ADC on but sends silence.
 
 ## Use it
 
@@ -32,15 +33,17 @@ In a page, the worker's `audio_out` and `audio_in` messages do the same.
 | Input | What happens |
 |---|---|
 | `set:tone-hz=<Hz>` | the microphone hears a tone at -12 dBFS in place of what the host supplies, at most half the record rate; 0 turns it off |
+| `set:mic-muted=<0\|1>` | 1 mutes the microphone ADC serial output (`0Ah` bit 6) and 0 unmutes it; the receiver and ADC stay on |
 
 `state` shows `playing`, `level-dbfs` (the peak of the last 100 ms played),
-`volume-db`, `muted`, `amplifier`, the rates `play-hz` and `record-hz`, and
-`tone-hz`.
+`volume-db`, `muted`, `amplifier`, the rates `play-hz` and `record-hz`,
+`mic-enabled`, `mic-muted`, and `tone-hz`.
 
 ## What it does not model
 
 - The clock registers: the rate is the one the I2S port runs at.
-- The microphone gain, the ADC volume, the equaliser and the DRC.
+- The microphone gain, the ADC volume, the equaliser and the DRC (only the
+  ADC serial port mute bit of `0Ah` is modelled).
 - The analog side: no noise, no distortion, no pop when it powers up.
 
 ## Wire it

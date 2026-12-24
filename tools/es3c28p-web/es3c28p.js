@@ -7,14 +7,81 @@ const PART_NAMES = ["display", "touch", "codec", "led", "battery"];
 
 const $ = (id) => document.getElementById(id);
 const logEl = $("log");
-const put = (s, cls = "") => {
+
+// --- log: colour, wrap, pause, clear, save ------------------------------------
+
+const ERROR_WORDS = ["error", "panic", "assert", "guru meditation", "timed out", "failed", "stalled", "abort"];
+function lineClass(line) {
+  const t = line.trim();
+  const lower = t.toLowerCase();
+  if (ERROR_WORDS.some((w) => lower.includes(w))) return "err";
+  if (lower.includes("warning") || t.startsWith("W (") || t.startsWith("E (")) return "warn";
+  if (t.startsWith("STAGE:")) return t.slice(6).trim() === "ready" ? "ready" : "stage";
+  if (t.startsWith("TOUCH:")) return "touch";
+  if (t.startsWith("SD:")) return "sd";
+  if (t.startsWith("BATTERY:")) return "battery";
+  return "";
+}
+
+let logLines = [];
+let pendingLines = [];
+let logPaused = false;
+
+function appendLine(entry) {
   const d = document.createElement("div");
-  if (cls) d.className = cls;
-  d.textContent = s;
+  if (entry.cls) d.className = entry.cls;
+  d.textContent = entry.s;
   logEl.appendChild(d);
   while (logEl.childElementCount > 600) logEl.firstChild.remove();
   logEl.scrollTop = logEl.scrollHeight;
-  $("last-line").textContent = "· " + s;
+  $("last-line").textContent = "· " + entry.s;
+}
+
+const put = (s, cls = lineClass(s)) => {
+  const entry = { s, cls };
+  logLines.push(entry);
+  if (logPaused) pendingLines.push(entry);
+  else appendLine(entry);
+};
+
+$("pause-log").onclick = () => {
+  logPaused = !logPaused;
+  $("pause-log").classList.toggle("on", logPaused);
+  $("pause-log").textContent = logPaused ? "Resume log" : "Pause log";
+  if (!logPaused) {
+    for (const entry of pendingLines) appendLine(entry);
+    pendingLines = [];
+  }
+};
+$("wrap-log").onclick = () => {
+  const nowrap = logEl.classList.toggle("nowrap");
+  $("wrap-log").classList.toggle("on", !nowrap);
+};
+$("clear-log").onclick = () => {
+  logLines = [];
+  pendingLines = [];
+  logEl.replaceChildren();
+  $("last-line").textContent = "";
+};
+
+/** Local time as YYYYMMDD-HHmmss, for file names. */
+function stamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+$("save-log").onclick = () => {
+  const text = logLines.length ? logLines.map((l) => l.s).join("\n") + "\n" : "";
+  download(new Blob([text], { type: "text/plain" }), `es3c28p-uart-${stamp()}.log`);
 };
 
 function status(text, kind = "") {
@@ -72,7 +139,14 @@ function draw(bytes) {
   const rgba = new Uint8ClampedArray(bytes.buffer, bytes.byteOffset + 8, rows * width * 4);
   ctx.putImageData(new ImageData(rgba, width, rows), 0, first);
   frames++;
+  if (frames === 1) $("save-png").disabled = false;
 }
+
+$("save-png").onclick = () => {
+  canvas.toBlob((blob) => {
+    if (blob) download(blob, `es3c28p-screen-${stamp()}.png`);
+  }, "image/png");
+};
 
 async function fetchBytes(url) {
   try {
@@ -82,6 +156,270 @@ async function fetchBytes(url) {
     return null;
   }
 }
+
+// --- shared state set up by Start ---------------------------------------------
+
+let emu = null;
+let board = null;
+let parts = null;
+let send = null;
+
+// --- speaker: Listen only, what the codec plays on this computer ---------------
+
+let ac = null;
+let listening = false;
+let pulling = false;
+let playAt = 0;
+let soundRate = 0;
+// Start this far ahead so a short delay in the page or a worker makes no gap.
+// The emulator can run slower than real time while the firmware makes sound,
+// so this lead covers the whole boot tune without a break.
+const AUDIO_LEAD_S = 1.0;
+// Drop sound only when it is too far ahead to be useful. A catch-up burst can
+// build a lead; playing it late is smoother than throwing part of it away.
+const AUDIO_MAX_LEAD_S = 1.5;
+const audio = () => (ac ??= new AudioContext());
+function pull() {
+  if (!listening || pulling || document.hidden) return;
+  pulling = true;
+  parts.codec.worker.postMessage({ type: "audio_out" });
+}
+function heard(bytes) {
+  pulling = false;
+  if (!ac || !bytes.length || !soundRate) return;
+  const samples = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length >> 1);
+  // The codec keeps sending silence when the firmware is quiet. Scheduling it
+  // only costs time, so skip a buffer with no sound in it.
+  let hasSound = false;
+  for (let i = 0; i < samples.length; i++) {
+    if (samples[i] !== 0) { hasSound = true; break; }
+  }
+  if (!hasSound) { pull(); return; }
+  const buf = ac.createBuffer(1, samples.length, soundRate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) ch[i] = samples[i] / 32768;
+  const now = ac.currentTime;
+  // After silence or a late arrival, start again with the lead. While the
+  // lead is small enough, schedule the next piece right where the last ends.
+  if (playAt < now) playAt = now + AUDIO_LEAD_S;
+  if (playAt <= now + AUDIO_MAX_LEAD_S) {
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.connect(ac.destination);
+    src.start(playAt);
+    playAt += buf.duration;
+  }
+  pull(); // it may hold more
+}
+$("listen").onclick = async () => {
+  listening = !listening;
+  $("listen").classList.toggle("on", listening);
+  $("listen").textContent = listening ? "Listening" : "Listen";
+  if (listening) await audio().resume();
+  else playAt = 0;
+};
+setInterval(pull, 40);
+
+// --- speaker, LED and battery readback ----------------------------------------
+
+let micMutedNow = true;
+function codecState(v) {
+  const playing = v.playing === "true";
+  const db = Number(v["level-dbfs"] ?? -99);
+  $("level").style.width = playing ? `${Math.max(0, Math.min(100, ((db + 60) / 60) * 100))}%` : "0";
+  $("level-val").textContent = playing ? `${db} dB` : "–";
+  if (v["play-hz"] > 0) {
+    $("speaker-note").textContent = playing
+      ? `Playing at ${v["play-hz"] / 1000} kHz, volume ${v["volume-db"]} dB.${listening ? "" : " Press Listen to hear it."}`
+      : v.amplifier === "true" && v.muted !== "true" ? `Open at ${v["play-hz"] / 1000} kHz, silent.` : "Open, muted.";
+  }
+  const micEnabled = v["mic-enabled"] === "true";
+  const micMuted = v["mic-muted"] === "true";
+  micMutedNow = micMuted;
+  $("mic-note").textContent = micEnabled
+    ? `Microphone: enabled at ${Number(v["record-hz"]) / 1000} kHz, ${micMuted ? "muted" : "on"}.`
+    : "Microphone: off.";
+  $("mic-mute").disabled = !micEnabled;
+  $("mic-mute").textContent = micMuted ? "Unmute microphone" : "Mute microphone";
+  if (playing) pulse("codec", 400);
+}
+$("mic-mute").onclick = () => {
+  send("codec", `set:mic-muted=${micMutedNow ? 0 : 1}`);
+  parts.codec.worker.postMessage({ type: "state" });
+};
+
+function ledState(v) {
+  const framesN = Number(v.frames ?? 0);
+  const pixels = Number(v.pixels ?? 0);
+  const color = v["0"] ? String(v["0"]).toLowerCase() : "";
+  const state = framesN === 0 ? "no frame" : pixels === 0 ? "no pixels" : "set";
+  $("led-note").textContent = `State: ${state} · Frames: ${framesN} · Pixels: ${pixels}`;
+  $("led-swatch").style.background = color || "#303030";
+  $("led-hex").textContent = color ? `Color: ${color}` : "Color: -";
+}
+
+const batteryRest = $("battery-rest");
+const batteryLoad = $("battery-load");
+const batteryRes = $("battery-res");
+let restHeld = false;
+let lastBattery = { battery: -1, adc: -1, drop: -1 };
+const samples = [];
+
+function restText(mv) {
+  return `Rest: ${(mv / 1000).toFixed(2)} V (${mv} mV)`;
+}
+function batteryState(v) {
+  const batteryMv = Number(v.battery_mv);
+  const adcMv = Number(v.adc_mv);
+  const ocvMv = Number(v.ocv_mv ?? 0);
+  const dropMv = Number(v.drop_mv ?? 0);
+  if (batteryMv === lastBattery.battery && adcMv === lastBattery.adc && dropMv === lastBattery.drop) return;
+  lastBattery = { battery: batteryMv, adc: adcMv, drop: dropMv };
+  $("battery-val").textContent = `Battery: ${batteryMv} mV`;
+  $("adc-val").textContent = `ADC: ${adcMv} mV`;
+  $("drop-val").textContent = `Drop: ${dropMv} mV`;
+  if (ocvMv > 0) $("rest-val").textContent = restText(ocvMv);
+  // Move the slider to the loaded terminal voltage, unless the user holds it.
+  if (!restHeld) batteryRest.value = String(batteryMv);
+  const time = new Date().toTimeString().slice(0, 8);
+  samples.unshift(`${time} ${batteryMv} / ${adcMv} mV`);
+  if (samples.length > 6) samples.length = 6;
+  $("battery-samples").replaceChildren(
+    ...samples.map((s) => {
+      const d = document.createElement("div");
+      d.textContent = s;
+      return d;
+    }),
+  );
+}
+
+function debounce(fn, ms) {
+  let timer;
+  return () => {
+    clearTimeout(timer);
+    timer = setTimeout(fn, ms);
+  };
+}
+const sendVoltage = debounce(() => {
+  send("battery", `set:voltage=${(Number(batteryRest.value) / 1000).toFixed(2)}`);
+}, 120);
+const sendLoad = debounce(() => {
+  send("battery", `set:load-ma=${batteryLoad.value}`);
+}, 120);
+const sendRes = debounce(() => {
+  send("battery", `set:resistance-mohm=${batteryRes.value}`);
+}, 120);
+
+batteryRest.addEventListener("pointerdown", () => { restHeld = true; });
+window.addEventListener("pointerup", () => { restHeld = false; });
+window.addEventListener("pointercancel", () => { restHeld = false; });
+batteryRest.addEventListener("input", () => {
+  $("rest-val").textContent = restText(Number(batteryRest.value));
+  sendVoltage();
+});
+function setLoad(ma) {
+  batteryLoad.value = String(ma);
+  $("battery-load-val").textContent = `${ma} mA`;
+  sendLoad();
+}
+batteryLoad.addEventListener("input", () => {
+  $("battery-load-val").textContent = `${batteryLoad.value} mA`;
+  sendLoad();
+});
+$("battery-idle").onclick = () => setLoad(40);
+$("battery-wifi").onclick = () => setLoad(355);
+batteryRes.addEventListener("input", () => {
+  $("battery-res-val").textContent = `${batteryRes.value} mOhm`;
+  sendRes();
+});
+
+// --- SD card: pick an image, save it, read the firmware's report --------------
+
+let sdCard = null;
+const sd = { mount: false, size: "", files: [], note: "" };
+function renderSd() {
+  if (sd.mount) {
+    const root = sd.files.join(", ") || "(no files)";
+    $("sd-note").textContent = `Mounted: yes · ${sd.size} MiB · Root: ${root}` + (sd.note ? ` · ${sd.note}` : "");
+  } else {
+    $("sd-note").textContent = sd.note
+      ? `Mounted: no · ${sd.note}`
+      : "No card. Pick a card image, then press Restart.";
+  }
+}
+function sdLine(line) {
+  const s = line.trim();
+  const t = s.split(/\s+/);
+  if (t[0] !== "SD:" || t.length < 2) return;
+  if (t[1] === "mounted" && t[3] === "MiB") {
+    sd.mount = true;
+    sd.size = t[2];
+    sd.files = [];
+    sd.note = "";
+  } else if (t[1] === "no" && t[2] === "card") {
+    sd.mount = false;
+    sd.size = "";
+    sd.files = [];
+    sd.note = "Card image is invalid or unreadable.";
+  } else if (t[1] === "file" && sd.mount) {
+    const name = s.slice(8).trim();
+    if (name && !sd.files.includes(name)) sd.files.push(name);
+  } else if (t[1] === "could") {
+    sd.note = s;
+  } else {
+    return;
+  }
+  renderSd();
+}
+$("sd-pick").onclick = () => $("sd-file").click();
+$("sd-file").onchange = async () => {
+  const file = $("sd-file").files?.[0];
+  if (!file) return;
+  const bytes = await file.arrayBuffer();
+  $("sd-file").value = "";
+  sdCard = { bytes };
+  sd.mount = false;
+  sd.files = [];
+  sd.note = `${file.name} picked. Press Restart to mount it.`;
+  renderSd();
+  $("sd-save").disabled = false;
+};
+$("sd-save").onclick = () => {
+  const img = emu.sd_image();
+  if (!img || !img.length) {
+    sd.mount = false;
+    sd.note = "No card image to save. Pick a card and press Restart first.";
+    renderSd();
+    return;
+  }
+  download(new Blob([img], { type: "application/octet-stream" }), "es3c28p-card.img");
+};
+
+// --- quick actions: Tap center, Battery 3.6 V, Restart ------------------------
+
+$("tap-center").onclick = () => {
+  send("touch", "down:120,160");
+  setTimeout(() => send("touch", "up"), 80);
+};
+$("battery-36").onclick = () => {
+  batteryRest.value = "3600";
+  $("rest-val").textContent = restText(3600);
+  send("battery", "set:voltage=3.60");
+  parts.battery.worker.postMessage({ type: "state" });
+};
+$("restart").onclick = () => {
+  try {
+    if (sdCard) {
+      const slot = board.devices?.sd?.slot ?? 1;
+      emu.sd_attach(new Uint8Array(sdCard.bytes), `slot=${slot}`);
+    }
+    emu.restart();
+    send("display", "redraw");
+    put("chip reset", "dim");
+  } catch (e) {
+    fail(String((e && e.message) || e));
+  }
+};
 
 // --- start the board ----------------------------------------------------------
 
@@ -93,7 +431,7 @@ $("start").onclick = async () => {
   try {
     const boardResponse = await fetch(BOARD_URL, { cache: "no-store" });
     if (!boardResponse.ok) throw new Error(`could not fetch board.json: HTTP ${boardResponse.status}`);
-    const board = await boardResponse.json();
+    board = await boardResponse.json();
     for (const name of PART_NAMES) {
       if (!board.parts?.[name]?.module) throw new Error(`board.json has no ${name} part`);
     }
@@ -105,14 +443,14 @@ $("start").onclick = async () => {
     if (modules.some((m) => !m)) throw new Error("a part is missing beside this page");
 
     await init();
-    const emu = new WasmEmulator("esp32s3");
+    emu = new WasmEmulator("esp32s3");
     emu.set_psram_size(8 * 1024 * 1024);
     emu.load_default_rom();
     emu.load_firmware(new Uint8Array(fw));
 
     // Each part in its own worker, loaded by the generic host.
     const attached = new Set();
-    const parts = {};
+    parts = {};
     PART_NAMES.forEach((name, i) => {
       const at = board.parts[name];
       const worker = new Worker("./part-worker.js", { type: "module" });
@@ -121,11 +459,19 @@ $("start").onclick = async () => {
         const m = ev.data;
         if (m.type === "ready") {
           attached.add(name);
-          $(`${name}-note`).textContent = "Ready.";
+          if (name === "display" || name === "touch") $(`${name}-note`).textContent = "Ready.";
         } else if (m.type === "rendered") {
           if (name !== "display") return;
           rendering = false;
           if (m.bytes) draw(m.bytes);
+        } else if (m.type === "state" && m.values) {
+          if (name === "codec") codecState(m.values);
+          else if (name === "led") ledState(m.values);
+          else if (name === "battery") batteryState(m.values);
+        } else if (m.type === "audio_rate" && name === "codec") {
+          soundRate = m.sounds;
+        } else if (m.type === "audio" && name === "codec") {
+          heard(m.bytes);
         } else if (m.type === "error") {
           // A render that failed has no `rendered` reply: ask again next frame.
           if (name === "display") rendering = false;
@@ -134,7 +480,7 @@ $("start").onclick = async () => {
       };
       parts[name] = { worker, chan, at, module: modules[i] };
     });
-    const send = (name, kind, wire = name) => { parts[name].worker.postMessage({ type: "input", kind }); pulse(wire); };
+    send = (name, kind, wire = name) => { parts[name].worker.postMessage({ type: "input", kind }); pulse(wire); };
     const pump = new CosimPump(
       emu,
       Object.fromEntries(Object.entries(parts).map(([n, p]) => [n, { port: p.chan.port1, worker: p.worker }])),
@@ -153,11 +499,17 @@ $("start").onclick = async () => {
       for (const raw of out.split("\n")) {
         const line = raw.trimEnd();
         if (!line) continue;
-        put(line, /^E \(/.test(line) ? "warn" : "");
+        put(line);
+        if (line.startsWith("SD:")) { pulse("sd"); sdLine(line); }
       }
     }, (e) => fail(String((e && e.message) || e)));
 
     status("running", "ok");
+
+    for (const id of ["restart", "tap-center", "battery-36", "listen", "sd-pick", "battery-rest",
+                      "battery-idle", "battery-wifi", "battery-load", "battery-res"]) {
+      $(id).disabled = false;
+    }
 
     // --- touch: the pointer on the glass is a finger on the panel ---------------
 
@@ -190,6 +542,15 @@ $("start").onclick = async () => {
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
+
+    for (const name of ["codec", "led", "battery"]) parts[name].worker.postMessage({ type: "state" });
+    setInterval(() => {
+      parts.codec.worker.postMessage({ type: "state" });
+    }, 250);
+    setInterval(() => {
+      parts.battery.worker.postMessage({ type: "state" });
+      parts.led.worker.postMessage({ type: "state" });
+    }, 500);
 
     let [lastFrames, lastWall] = [frames, performance.now()];
     setInterval(() => {

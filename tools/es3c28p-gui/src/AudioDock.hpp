@@ -5,9 +5,10 @@
 #include "AudioState.hpp"
 
 class QLabel;
+class QPushButton;
 class QSpinBox;
 
-// ES8311 audio codec state and microphone test tone.
+// ES8311 audio codec state, microphone mute control and test tone.
 class AudioDock : public QDockWidget {
     Q_OBJECT
 public:
@@ -20,6 +21,7 @@ public:
 
 signals:
     void toneRequested(int hz);
+    void micMuteRequested(bool muted);
 
 private:
     QLabel* m_stateLabel = nullptr;
@@ -29,7 +31,11 @@ private:
     QLabel* m_amplifierLabel = nullptr;
     QLabel* m_playLabel = nullptr;
     QLabel* m_recordLabel = nullptr;
+    QLabel* m_micLabel = nullptr;
     QLabel* m_toneLabel = nullptr;
     QLabel* m_liveLabel = nullptr;
     QSpinBox* m_toneBox = nullptr;
+    QPushButton* m_micButton = nullptr;
+    bool m_connected = false;
+    bool m_micMuted = false;
 };

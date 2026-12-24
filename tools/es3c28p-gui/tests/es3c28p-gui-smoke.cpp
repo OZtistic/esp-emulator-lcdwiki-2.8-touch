@@ -201,7 +201,8 @@ private:
         if (command == QStringLiteral("part codec state")) {
             return QByteArrayLiteral(
                 "ok playing=false level-dbfs=-99 volume-db=0 muted=false "
-                "amplifier=true play-hz=16000 record-hz=16000 tone-hz=0");
+                "amplifier=true play-hz=16000 record-hz=16000 mic-enabled=true "
+                "mic-muted=true tone-hz=0");
         }
         return QByteArrayLiteral("err unknown command");
     }

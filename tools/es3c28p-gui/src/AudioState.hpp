@@ -13,12 +13,14 @@ struct AudioState {
     bool amplifier = false;
     int playHz = 0;
     int recordHz = 0;
+    bool micEnabled = false;
+    bool micMuted = false;
     int toneHz = 0;
 };
 
 // Parse "ok playing=<bool> level-dbfs=<n> volume-db=<n> muted=<bool>
-// amplifier=<bool> play-hz=<n> record-hz=<n> tone-hz=<n>" from
-// `part codec state`.
+// amplifier=<bool> play-hz=<n> record-hz=<n> mic-enabled=<bool>
+// mic-muted=<bool> tone-hz=<n>" from `part codec state`.
 inline bool parseAudioState(const QString& reply, AudioState* out) {
     const QStringList tokens = reply.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     if (tokens.isEmpty() || tokens.first() != QStringLiteral("ok")) {
@@ -98,13 +100,21 @@ inline bool parseAudioState(const QString& reply, AudioState* out) {
             if (!first(1u << 6) || !parseInt(value, 0, 384000, &state.recordHz)) {
                 return false;
             }
+        } else if (key == QStringLiteral("mic-enabled")) {
+            if (!first(1u << 8) || !parseBool(value, &state.micEnabled)) {
+                return false;
+            }
+        } else if (key == QStringLiteral("mic-muted")) {
+            if (!first(1u << 9) || !parseBool(value, &state.micMuted)) {
+                return false;
+            }
         } else if (key == QStringLiteral("tone-hz")) {
             if (!first(1u << 7) || !parseInt(value, 0, 20000, &state.toneHz)) {
                 return false;
             }
         }
     }
-    if (seen != 0xFFu) {
+    if (seen != 0x3FFu) {
         return false;
     }
     if (out) {
