@@ -30,6 +30,7 @@
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTextOption>
 #include <QThread>
 #include <QTimer>
 #include <QToolBar>
@@ -42,6 +43,8 @@
 #include "LedDock.hpp"
 #include "LedState.hpp"
 #include "LiveAudio.hpp"
+#include "LogSave.hpp"
+#include "LogStyle.hpp"
 #include "Macros.hpp"
 #include "RadioDock.hpp"
 #include "RunFiles.hpp"
@@ -237,7 +240,9 @@ void MainWindow::setupUi() {
     m_log = new QPlainTextEdit(this);
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(5000);
-    m_log->setLineWrapMode(QPlainTextEdit::NoWrap);
+    // Wrap only on screen. The stored lines and saved text stay unchanged.
+    m_log->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    m_log->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     QFont mono(QStringLiteral("Consolas"));
     mono.setStyleHint(QFont::Monospace);
     mono.setPointSize(9);
@@ -251,8 +256,13 @@ void MainWindow::setupUi() {
     m_pauseBox = new QCheckBox(tr("Pause log"), logPanel);
     QPushButton* clearButton = new QPushButton(tr("Clear"), logPanel);
     clearButton->setAutoDefault(false);
+    QPushButton* saveLogButton = new QPushButton(tr("Save..."), logPanel);
+    saveLogButton->setObjectName(QStringLiteral("SaveLogButton"));
+    saveLogButton->setAutoDefault(false);
+    saveLogButton->setToolTip(tr("Save the UART log to a text file"));
     logBar->addWidget(m_pauseBox);
     logBar->addWidget(clearButton);
+    logBar->addWidget(saveLogButton);
     logBar->addStretch(1);
     logLayout->addLayout(logBar);
     logLayout->addWidget(m_log);
@@ -306,6 +316,7 @@ void MainWindow::setupUi() {
     statusBar()->addPermanentWidget(m_touchLatencyLabel);
 
     connect(clearButton, &QPushButton::clicked, m_log, &QPlainTextEdit::clear);
+    connect(saveLogButton, &QPushButton::clicked, this, &MainWindow::onSaveLogClicked);
     connect(m_startAction, &QAction::triggered, this, &MainWindow::onStartClicked);
     connect(m_stopAction, &QAction::triggered, this, &MainWindow::onStopClicked);
     connect(m_attachAction, &QAction::triggered, this, &MainWindow::onAttachClicked);
@@ -424,11 +435,19 @@ void MainWindow::appendLogLine(const QString& line, bool system) {
     }
     QScrollBar* bar = m_log->verticalScrollBar();
     const bool atBottom = bar->value() >= bar->maximum() - 2;
-    if (system) {
-        m_log->appendHtml(QStringLiteral("<span style=\"color:#8a8a8a;\">%1</span>")
-                              .arg(line.toHtmlEscaped()));
-    } else {
+    const LogLineStyle style = styleForLogLine(line, system);
+    if (style.color.isEmpty()) {
         m_log->appendPlainText(line);
+    } else {
+        QString spanStyle = QStringLiteral("color:%1;").arg(style.color);
+        if (!style.background.isEmpty()) {
+            spanStyle += QStringLiteral("background-color:%1;").arg(style.background);
+        }
+        if (style.bold) {
+            spanStyle += QStringLiteral("font-weight:bold;");
+        }
+        m_log->appendHtml(QStringLiteral("<span style=\"%1\">%2</span>")
+                              .arg(spanStyle, line.toHtmlEscaped()));
     }
     if (atBottom) {
         bar->setValue(bar->maximum());
@@ -1046,6 +1065,32 @@ void MainWindow::onScreenshotClicked() {
         appendLogLine(QStringLiteral("[gui] screenshot saved: %1").arg(path), true);
     } else {
         appendLogLine(QStringLiteral("[gui] screenshot failed: %1").arg(path), true);
+    }
+}
+
+void MainWindow::onSaveLogClicked() {
+    if (!m_log) {
+        return;
+    }
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    if (dir.isEmpty()) {
+        dir = QDir::homePath();
+    }
+    const QString defaultPath =
+        QDir(dir).filePath(LogSave::defaultLogFileName(QDateTime::currentDateTime()));
+    QString path = QFileDialog::getSaveFileName(
+        this, tr("Save UART log"), defaultPath,
+        tr("Log files (*.log *.txt);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    if (QFileInfo(path).suffix().isEmpty()) {
+        path += QStringLiteral(".log");
+    }
+    if (LogSave::writeLogFile(path, m_log->toPlainText())) {
+        appendLogLine(QStringLiteral("[gui] log saved: %1").arg(path), true);
+    } else {
+        appendLogLine(QStringLiteral("[gui] log save failed: %1").arg(path), true);
     }
 }
 

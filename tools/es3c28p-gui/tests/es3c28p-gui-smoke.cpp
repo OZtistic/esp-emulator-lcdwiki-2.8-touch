@@ -1,21 +1,27 @@
 #include <QAction>
 #include <QApplication>
 #include <QByteArray>
+#include <QColor>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDockWidget>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
 #include <QHostAddress>
 #include <QLabel>
 #include <QMainWindow>
 #include <QMetaType>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSet>
 #include <QSettings>
 #include <QSize>
 #include <QString>
+#include <QTextBlock>
+#include <QTextCharFormat>
+#include <QTextDocument>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -334,6 +340,7 @@ int main(int argc, char** argv) {
         window.findChild<QAction*>(QStringLiteral("MacroBatteryAction"));
     QComboBox* layoutBox = window.findChild<QComboBox*>(QStringLiteral("LayoutPresetBox"));
     QPlainTextEdit* logEdit = window.findChild<QPlainTextEdit*>();
+    QPushButton* saveLogButton = window.findChild<QPushButton*>(QStringLiteral("SaveLogButton"));
     QDockWidget* uartLogDock =
         window.findChild<QDockWidget*>(QStringLiteral("UartLogDock"));
     QDockWidget* batteryDock = window.findChild<QDockWidget*>(QStringLiteral("BatteryDock"));
@@ -346,10 +353,16 @@ int main(int argc, char** argv) {
     CHECK(macroBatteryAction != nullptr);
     CHECK(layoutBox != nullptr);
     CHECK(logEdit != nullptr);
+    CHECK(saveLogButton != nullptr);
     CHECK(uartLogDock != nullptr);
     CHECK(batteryDock != nullptr);
     CHECK(sdDock != nullptr);
     CHECK(ledDock != nullptr);
+    if (!focusAction || !onTopAction || !macroResetAction || !macroTapAction ||
+        !macroBatteryAction || !layoutBox || !logEdit || !saveLogButton || !uartLogDock ||
+        !batteryDock || !sdDock || !ledDock) {
+        return 1;
+    }
 
     CHECK(startAction->isEnabled());
     CHECK(!stopAction->isEnabled());
@@ -435,6 +448,43 @@ int main(int argc, char** argv) {
         return startControl.hasCommand(
             QStringLiteral("part battery input set:voltage=3.60"));
     }));
+
+    // UART log colour coding: STAGE: ready is bold green; errors are red.
+    const auto checkLogBlock = [logEdit](const QString& text, const QColor& color, bool bold) {
+        for (QTextBlock block = logEdit->document()->begin(); block.isValid();
+             block = block.next()) {
+            if (block.text() != text) {
+                continue;
+            }
+            const QTextCharFormat format = block.begin().fragment().charFormat();
+            if (format.foreground().color() != color) {
+                return false;
+            }
+            return bold ? format.fontWeight() >= QFont::Bold
+                        : format.fontWeight() < QFont::Bold;
+        }
+        return false;
+    };
+    CHECK(checkLogBlock(QStringLiteral("STAGE: ready"), QColor(QStringLiteral("#2e7d32")),
+                        true));
+    CHECK(checkLogBlock(QStringLiteral("STAGE: boot"), QColor(QStringLiteral("#2e7d32")),
+                        false));
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onUartLine", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral("BATTERY: adc_mv=1850 battery_mv=3700"))));
+    CHECK(checkLogBlock(QStringLiteral("BATTERY: adc_mv=1850 battery_mv=3700"),
+                        QColor(QStringLiteral("#b25e00")), false));
+    CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
+                                    Q_ARG(QString, QStringLiteral("E (12) test error"))));
+    CHECK(checkLogBlock(QStringLiteral("E (12) test error"),
+                        QColor(QStringLiteral("#c62828")), true));
+
+    // UART log wraps on screen only; the stored line stays one line.
+    CHECK(logEdit->lineWrapMode() == QPlainTextEdit::WidgetWidth);
+    const QString longLine = QStringLiteral("LONG ") + QString(400, QLatin1Char('x'));
+    CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
+                                    Q_ARG(QString, longLine)));
+    CHECK(logEdit->toPlainText().contains(longLine));
 
     CHECK(QMetaObject::invokeMethod(
         &window, "onEmuOutput", Qt::DirectConnection,

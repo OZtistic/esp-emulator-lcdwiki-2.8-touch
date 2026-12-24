@@ -1,6 +1,7 @@
 #include <QByteArray>
 #include <QColor>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -24,6 +25,8 @@
 #include "LayoutPreset.hpp"
 #include "LedState.hpp"
 #include "LiveAudioRate.hpp"
+#include "LogSave.hpp"
+#include "LogStyle.hpp"
 #include "Macros.hpp"
 #include "RadioState.hpp"
 #include "RenderPoll.hpp"
@@ -894,6 +897,73 @@ void testMacros() {
     CHECK(!Macros::isReadyLine(QStringLiteral("TOUCH: x=120 y=160")));
 }
 
+void testLogSave() {
+    const QDateTime time(QDate(2026, 12, 24), QTime(5, 6, 7));
+    CHECK(LogSave::defaultLogFileName(time) ==
+          QStringLiteral("es3c28p-uart-20261224-050607.log"));
+
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    if (!temp.isValid()) {
+        return;
+    }
+    const QString path = temp.filePath(QStringLiteral("uart.log"));
+    const QString longLine = QStringLiteral("LONG ") + QString(400, QLatin1Char('x'));
+    const QString text = QStringLiteral("STAGE: boot\n") + longLine +
+                         QStringLiteral("\ncaf") + QChar(0x00e9) + QStringLiteral("\n");
+    CHECK(LogSave::writeLogFile(path, text));
+    QFile file(path);
+    CHECK(file.open(QIODevice::ReadOnly));
+    CHECK(QString::fromUtf8(file.readAll()) == text);
+    file.close();
+    CHECK(!LogSave::writeLogFile(temp.filePath(QStringLiteral("no/dir/uart.log")), text));
+}
+
+void testLogStyle() {
+    const LogLineStyle plain = styleForLogLine(QStringLiteral("hello world"), false);
+    CHECK(plain.color.isEmpty());
+    CHECK(plain.background.isEmpty());
+    CHECK(!plain.bold);
+
+    const LogLineStyle boot = styleForLogLine(QStringLiteral("STAGE: boot"), false);
+    CHECK(boot.color == QStringLiteral("#2e7d32"));
+    CHECK(!boot.bold);
+    const LogLineStyle ready = styleForLogLine(QStringLiteral("STAGE: ready"), false);
+    CHECK(ready.color == QStringLiteral("#2e7d32"));
+    CHECK(ready.bold);
+    CHECK(styleForLogLine(QStringLiteral("TOUCH: x=120 y=160"), false).color ==
+          QStringLiteral("#1565c0"));
+    CHECK(styleForLogLine(QStringLiteral("SD: mounted 4 MiB"), false).color ==
+          QStringLiteral("#6a1b9a"));
+    CHECK(styleForLogLine(QStringLiteral("BATTERY: adc_mv=1850 battery_mv=3700"), false).color ==
+          QStringLiteral("#b25e00"));
+
+    const LogLineStyle error = styleForLogLine(QStringLiteral("E (123) wifi: failed"), false);
+    CHECK(error.color == QStringLiteral("#c62828"));
+    CHECK(!error.background.isEmpty());
+    CHECK(error.bold);
+    const LogLineStyle guru =
+        styleForLogLine(QStringLiteral("Guru Meditation Error: Core 0 panic'ed"), false);
+    CHECK(guru.color == QStringLiteral("#c62828"));
+    CHECK(guru.bold);
+
+    const LogLineStyle guiError =
+        styleForLogLine(QStringLiteral("[gui] error: start timed out after 15 s"), true);
+    CHECK(guiError.color == QStringLiteral("#c62828"));
+    CHECK(guiError.bold);
+    const LogLineStyle gui = styleForLogLine(QStringLiteral("[gui] reset"), true);
+    CHECK(gui.color == QStringLiteral("#8a8a8a"));
+    CHECK(!gui.bold);
+    const LogLineStyle emu = styleForLogLine(QStringLiteral("[emu] machine ready"), true);
+    CHECK(emu.color == QStringLiteral("#8a8a8a"));
+    const LogLineStyle warning = styleForLogLine(QStringLiteral("W (88) sd: slow"), false);
+    CHECK(warning.color == QStringLiteral("#9a6a00"));
+    CHECK(!warning.bold);
+
+    // A stage line with extra spaces is still a stage line.
+    CHECK(styleForLogLine(QStringLiteral("  STAGE: ready "), false).bold);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -915,6 +985,8 @@ int main(int argc, char** argv) {
     testProcessCommands();
     testLayoutPresets();
     testMacros();
+    testLogSave();
+    testLogStyle();
     if (g_failures != 0) {
         std::fprintf(stderr, "es3c28p-gui-tests: %d of %d checks failed\n", g_failures, g_checks);
         return 1;

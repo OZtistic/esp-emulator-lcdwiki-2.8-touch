@@ -217,9 +217,18 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   again.
 - **UART log dock**: shows lines from UART0. Gray `[gui]` lines are app
   messages (connection state, reset, EN, first frame, first ping, touch
-  latency). `[emu]` lines are emulator stderr. The dock can be dragged out
-  into its own window. "Pause log" freezes firmware lines; "Clear" empties
-  the log.
+  latency). `[emu]` lines are emulator stderr. Lines are colour-coded on
+  screen only, and the stored line text is unchanged: green `STAGE:`
+  progress lines (bold green for `STAGE: ready`), blue `TOUCH:` lines,
+  purple `SD:` lines, orange `BATTERY:` lines, yellow `warning`/`W (` lines,
+  and bold dark red on a light red background for `error`, `panic`,
+  `assert`, `Guru Meditation`, `timed out`, `failed`, `stalled`, or `abort`
+  lines (in firmware, `[gui]`, and `[emu]` lines). The dock can be dragged
+  out into its own window. Long lines wrap on screen only; the stored lines
+  and copy text stay the same. "Pause log" freezes firmware lines;
+  "Clear" empties the log. "Save..." writes the log as plain UTF-8 text to
+  a file (default name `es3c28p-uart-<date>-<time>.log` in Documents) and
+  logs `[gui] log saved: <path>` or `[gui] log save failed: <path>`.
 - **Status bar**: session state, last `STAGE:` line, ping round-trip time,
   last display frame time and row count, panel coordinate under the mouse,
   and touch-to-log time. States are Stopped, Starting (15 s timeout),

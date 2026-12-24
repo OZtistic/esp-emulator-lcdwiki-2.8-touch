@@ -53,6 +53,7 @@ private slots:
     void onEnLowClicked();
     void onEnHighClicked();
     void onScreenshotClicked();
+    void onSaveLogClicked();
     void onZoomChanged(int index);
     void onFocusModeToggled(bool on);
     void onAlwaysOnTopToggled(bool on);
