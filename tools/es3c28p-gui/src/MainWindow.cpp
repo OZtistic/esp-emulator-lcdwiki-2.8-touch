@@ -25,6 +25,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSettings>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -69,6 +70,7 @@ MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), m_process(new EmuProcess(this)) {
     m_settings.load();
     setupUi();
+    restoreWindowLayout();
     setupWorkers();
     m_startTimer = new QTimer(this);
     m_startTimer->setSingleShot(true);
@@ -139,6 +141,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     m_closing = false;
     disconnectClients();
+    saveWindowLayout();
     event->accept();
 }
 
@@ -255,6 +258,26 @@ void MainWindow::setupUi() {
     resize(940, 800);
     resizeDocks({m_logDock}, {200}, Qt::Vertical);
     m_log->setFocusPolicy(Qt::ClickFocus);
+}
+
+void MainWindow::restoreWindowLayout() {
+    QSettings store;
+    const QByteArray geometry =
+        store.value(QStringLiteral("window/geometry")).toByteArray();
+    if (!geometry.isEmpty()) {
+        restoreGeometry(geometry);
+    }
+    const QByteArray dockState =
+        store.value(QStringLiteral("window/dockState")).toByteArray();
+    if (!dockState.isEmpty()) {
+        restoreState(dockState);
+    }
+}
+
+void MainWindow::saveWindowLayout() {
+    QSettings store;
+    store.setValue(QStringLiteral("window/geometry"), saveGeometry());
+    store.setValue(QStringLiteral("window/dockState"), saveState());
 }
 
 void MainWindow::setupWorkers() {

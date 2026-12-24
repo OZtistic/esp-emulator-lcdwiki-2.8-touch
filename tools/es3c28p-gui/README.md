@@ -111,7 +111,11 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 - **Window close**: if the local emulator is running or stopping, the window
   ignores the close request, starts or waits for the background stop, and
   closes itself when the stop finishes. The window stays responsive while
-  the status bar shows `Stopping emulator...`.
+  the status bar shows `Stopping emulator...`. The app saves the window size,
+  position, and dock layout when it closes.
+- **Window layout**: on startup the app restores the saved window geometry and
+  dock positions. Floating docks and the UART log dock return to the same
+  screen positions. If no saved layout exists, the default layout is used.
 - **Reset**: sends `reset` on the control channel.
 - **EN low / EN high**: sends `en low` (hold the chip in reset) and
   `en high` (let it boot).
@@ -239,9 +243,9 @@ at a time; the app holds that client while connected.
 
 ## Settings
 
-Host, UART port, control port, WSL distro, run folder, and card image path
-are saved with `QSettings` (organization `OZtistic`, app `es3c28p-gui`).
-Only the attach dialog edits the ports now. Window layout is saved in M2.
+Host, UART port, control port, WSL distro, run folder, card image path,
+window geometry, and dock layout are saved with `QSettings` (organization
+`OZtistic`, app `es3c28p-gui`). Only the attach dialog edits the ports now.
 
 ## Not in M1
 

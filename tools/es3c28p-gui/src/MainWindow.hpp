@@ -73,6 +73,8 @@ private:
     enum class SessionState { Stopped, Starting, Connected, Stalled, Stopping, Failed };
 
     void setupUi();
+    void restoreWindowLayout();
+    void saveWindowLayout();
     void setupWorkers();
     void connectClients(const QString& host, quint16 uartPort, quint16 controlPort);
     void disconnectClients();
