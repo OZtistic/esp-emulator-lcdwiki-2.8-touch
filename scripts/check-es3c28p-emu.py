@@ -5,8 +5,9 @@ Run this inside WSL from a staged folder that has:
   lcdwiki_es3c28p_demo.bin, board.json, card.img and the five *.wasm parts.
 
 It starts esp-emu, drives the control channel, and checks UART stages,
-LCD frames, touch, battery, LED, codec (speaker and muted microphone),
-SD card and the recorded melody. Exit status 0 means every check passed.
+test-screen frames (boot, 2 s timer and touch tap), touch, battery, LED,
+codec (speaker and muted microphone), SD card and the recorded melody.
+Exit status 0 means every check passed.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import array
 import base64
+import hashlib
 import math
 from pathlib import Path
 import re
@@ -49,10 +51,6 @@ MELODY_MS = sum(ms for _, ms in MELODY)
 MELODY_RATE = 16000
 
 
-def rgb565(r: int, g: int, b: int) -> int:
-    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
-
-
 def rgba565(colour: int) -> bytes:
     r = (colour >> 11) & 0x1F
     g = (colour >> 5) & 0x3F
@@ -61,54 +59,8 @@ def rgba565(colour: int) -> bytes:
                   (b << 3) | (b >> 2), 255))
 
 
-WHITE = rgba565(0xFFFF)
-BLACK = rgba565(0x0000)
-BAR_COLOURS = [rgba565(rgb565(r, g, b)) for r, g, b in (
-    (255, 0, 0), (255, 128, 0), (255, 255, 0), (0, 255, 0),
-    (0, 255, 255), (0, 0, 255), (255, 0, 255), (255, 255, 255),
-)]
-
-
-def make_base_rows() -> list[bytes]:
-    rows = []
-    for y in range(H):
-        row = bytearray()
-        edge_y = y < 3 or y >= H - 3
-        for x in range(W):
-            if edge_y or x < 3 or x >= W - 3:
-                row += WHITE
-            else:
-                row += BAR_COLOURS[x // 30]
-        rows.append(bytes(row))
-    return rows
-
-
-BASE_ROWS = make_base_rows()
-BASE_FRAME = b"".join(BASE_ROWS)
-
-
-def make_marker_rows(x: int, y: int) -> bytes:
-    """The rows around a touch marker, as the firmware draws it."""
-    first_y = y - 7
-    rows = [bytearray(BASE_ROWS[yy]) for yy in range(first_y, y + 8)]
-
-    def fill(x0: int, y0: int, x1: int, y1: int, colour: bytes) -> None:
-        for yy in range(max(y0, first_y), min(y1, y + 7) + 1):
-            row = rows[yy - first_y]
-            for xx in range(x0, x1 + 1):
-                offset = xx * 4
-                row[offset:offset + 4] = colour
-
-    fill(x - 7, y - 7, x + 7, y + 7, BLACK)
-    fill(x - 5, y - 5, x + 5, y + 5, WHITE)
-    fill(x - 3, y - 3, x + 3, y + 3, BLACK)
-    fill(x - 1, y - 1, x + 1, y + 1, WHITE)
-    return b"".join(bytes(row) for row in rows)
-
-
 TOUCH_X, TOUCH_Y = 120, 160
-EXPECTED_MARKER_ROWS = make_marker_rows(TOUCH_X, TOUCH_Y)
-EXPECTED_RESTORED_ROWS = b"".join(BASE_ROWS[TOUCH_Y - 7:TOUCH_Y + 8])
+SCREEN_RE = re.compile(r"^SCREEN: (\d+)/(\d+) (\S+)$")
 
 
 def make_image_pixels() -> bytes:
@@ -231,8 +183,55 @@ def read_log(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace").replace(
             "\r\n", "\n").replace("\r", "\n")
-    except FileNotFoundError:
+    except OSError:
         return ""
+
+
+def load_screens(path: Path) -> list[tuple[str, str]]:
+    screens: list[tuple[str, str]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            digest, name = line.split(None, 1)
+            screens.append((name.strip(), digest))
+    return screens
+
+
+def screen_events(log_path: Path) -> list[tuple[int, int, str]]:
+    events: list[tuple[int, int, str]] = []
+    for line in read_log(log_path).splitlines():
+        match = SCREEN_RE.match(line.strip())
+        if match:
+            events.append((int(match.group(1)), int(match.group(2)),
+                           match.group(3)))
+    return events
+
+
+def wait_next_screen(log_path: Path, after: int, timeout: float,
+                     what: str) -> tuple[int, int, str]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        events = screen_events(log_path)
+        if len(events) > after:
+            return events[after]
+        time.sleep(0.02)
+    raise CheckFailure(f"timed out after {timeout:g}s waiting for {what}")
+
+
+def check_screen_frame(checks: Checks, ctrl: Control, index: int,
+                       screens: list[tuple[str, str]], label: str) -> None:
+    if ctrl.cmd("part display input redraw") != "ok":
+        raise CheckFailure("display redraw failed")
+    reply = ctrl.cmd("part display render")
+    frame = parse_render(reply)
+    if frame is None:
+        checks.check(False, label, "got 'ok' (no changed rows)")
+        return
+    name, digest = screens[index - 1]
+    got = hashlib.sha256(frame.pixels).hexdigest()
+    ok = frame.first == 0 and frame.count == H and got == digest
+    checks.check(ok, label,
+                 f"screen {index} {name}: first={frame.first} "
+                 f"count={frame.count} sha={got[:12]} want={digest[:12]}")
 
 
 def wait_log(proc: subprocess.Popen, log_path: Path, pattern: str,
@@ -431,9 +430,12 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
         if emu is None:
             raise CheckFailure("esp-emu not found (PATH or ~/.local/bin/esp-emu)")
 
-        for name in (args.firmware, args.board, "card.img"):
+        for name in (args.firmware, args.board, "card.img", args.hashes):
             if not Path(name).is_file():
                 raise CheckFailure(f"missing run file: {name}")
+        screens = load_screens(Path(args.hashes))
+        if not screens:
+            raise CheckFailure("screens.sha256 has no screens")
         wav_path = Path(args.wav)
         wav_path.unlink(missing_ok=True)
         log_path.unlink(missing_ok=True)
@@ -508,6 +510,17 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
         wait_log(proc, log_path, r"^STAGE: ready$", args.boot_timeout,
                  "STAGE: ready")
 
+        events = screen_events(log_path)
+        checks.check(len(events) >= 1 and
+                     events[0] == (1, len(screens), screens[0][0]),
+                     f"boot shows screen 1 of {len(screens)}",
+                     f"got {events[:2]} ({len(screens)} screens)")
+        check_screen_frame(checks, ctrl, 1, screens,
+                           "screen 1 frame matches the first test screen")
+        reply = ctrl.cmd("part display render")
+        checks.check(reply == "ok", "display render returns no change when idle",
+                     f"got {reply[:80]!r}")
+
         checks.check(ctrl.cmd("part list") ==
                      "ok display touch codec led battery",
                      "part list has display touch codec led battery",
@@ -565,24 +578,18 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
                      "codec state shows the microphone muted again",
                      f"got {reply!r}")
 
-        # Initial full frame: 8 colour bars inside a 3-pixel white border.
-        reply = ctrl.cmd("part display render")
-        frame = parse_render(reply)
-        if frame is None:
-            checks.check(False, "initial display render returns the full frame",
-                         "got 'ok' (no changed rows)")
-        else:
-            checks.check(frame.first == 0 and frame.count == H,
-                         "initial frame covers all 320 rows",
-                         f"first={frame.first}, count={frame.count}")
-            checks.check(frame.pixels == BASE_FRAME,
-                         "initial frame matches the colour bars and white border",
-                         f"frame is {len(frame.pixels)} bytes")
-        reply = ctrl.cmd("part display render")
-        checks.check(reply == "ok", "display render returns no change when idle",
-                     f"got {reply[:80]!r}")
+        # The 2 s timer shows the next screen.
+        before = len(screen_events(log_path))
+        event = wait_next_screen(log_path, before, 3.5,
+                                 "the 2 s timer to show the next screen")
+        step = 1 % len(screens)
+        checks.check(event == (step + 1, len(screens), screens[step][0]),
+                     f"2 s timer shows screen {step + 1}", f"got {event!r}")
+        check_screen_frame(checks, ctrl, step + 1, screens,
+                           f"screen {step + 1} frame matches after the 2 s timer")
 
-        # Touch down: marker drawn at (120, 160), only its 15 rows change.
+        # A touch down moves to the next screen at once.
+        before = len(screen_events(log_path))
         reply = ctrl.cmd(f"part touch input down:{TOUCH_X},{TOUCH_Y}")
         checks.check(reply == "ok", "touch down at 120,160 is accepted",
                      f"got {reply!r}")
@@ -598,21 +605,13 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
                        rf"^TOUCH: x={TOUCH_X} y={TOUCH_Y}$", 2.0,
                        "UART logs TOUCH: x=120 y=160",
                        "the touch down UART line")
-        time.sleep(0.25)
-        reply = ctrl.cmd("part display render")
-        frame = parse_render(reply)
-        if frame is None:
-            checks.check(False, "touch down draws the marker rows",
-                         "got 'ok' (no changed rows)")
-        else:
-            checks.check(frame.first == TOUCH_Y - 7 and frame.count == 15,
-                         "touch down changes only the 15 marker rows",
-                         f"first={frame.first}, count={frame.count}")
-            checks.check(frame.pixels == EXPECTED_MARKER_ROWS,
-                         "touch marker frame matches the black and white rings",
-                         f"frame is {len(frame.pixels)} bytes")
-
-        # Touch up: marker is removed and the bars come back.
+        event = wait_next_screen(log_path, before, 1.0,
+                                 "a tap to show the next screen")
+        step = (step + 1) % len(screens)
+        checks.check(event == (step + 1, len(screens), screens[step][0]),
+                     f"a tap shows screen {step + 1}", f"got {event!r}")
+        check_screen_frame(checks, ctrl, step + 1, screens,
+                           f"screen {step + 1} frame matches after the tap")
         reply = ctrl.cmd("part touch input up")
         checks.check(reply == "ok", "touch up is accepted", f"got {reply!r}")
         reply = wait_touch_state(ctrl, False)
@@ -623,19 +622,6 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
                      f"got {reply!r}")
         wait_log_check(checks, proc, log_path, r"^TOUCH: released$", 2.0,
                        "UART logs TOUCH: released", "the touch release UART line")
-        time.sleep(0.25)
-        reply = ctrl.cmd("part display render")
-        frame = parse_render(reply)
-        if frame is None:
-            checks.check(False, "touch up restores the test pattern rows",
-                         "got 'ok' (no changed rows)")
-        else:
-            checks.check(frame.first == TOUCH_Y - 7 and frame.count == 15,
-                         "touch up changes only the 15 marker rows",
-                         f"first={frame.first}, count={frame.count}")
-            checks.check(frame.pixels == EXPECTED_RESTORED_ROWS,
-                         "touch up restores the colour bars under the marker",
-                         f"frame is {len(frame.pixels)} bytes")
 
         # Display image input: a whole RGB565 picture arrives in chunks.
         reply = ctrl.cmd("part display input image-start")
@@ -781,6 +767,8 @@ def main() -> int:
     parser.add_argument("--board", default="board.json")
     parser.add_argument("--wav", default="tone.wav")
     parser.add_argument("--log", default="emu.log")
+    parser.add_argument("--hashes", default="screens.sha256",
+                        help="screen frame hash list from the firmware build")
     parser.add_argument("--run-timeout", type=float, default=20.0,
                         help="emulator --timeout in seconds")
     parser.add_argument("--boot-timeout", type=float, default=15.0,

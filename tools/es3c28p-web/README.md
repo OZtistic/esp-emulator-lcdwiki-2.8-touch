@@ -79,10 +79,11 @@ and the correct MIME type for `.wasm` files.
 
 1. Click **Start**. The status pill goes to `running` with a green dot,
    Display and Touch show `Ready.`, and the five cards fill in.
-2. The LCD shows the colour bars and the white border. The log shows the
-   firmware lines with colours: `STAGE:` green (`STAGE: ready` bold),
-   `TOUCH:` blue, `SD:` purple, `BATTERY:` orange, `E (` and warning
-   lines yellow, error-word lines red and bold, and the `board:` line dim.
+2. The LCD shows the test screen and redraws it every 2 s. The log shows
+   `SCREEN: 1/1 <file>` lines and the firmware lines with colours: `STAGE:`
+   green (`STAGE: ready` bold), `TOUCH:` blue, `SD:` purple, `BATTERY:`
+   orange, `E (` and warning lines yellow, error-word lines red and bold, and
+   the `board:` line dim.
 3. Speaker: click **Listen**. The button changes to `Listening`. Click it
    again to stop. The meter and note follow the codec state. The microphone
    line shows `Microphone: enabled at 16 kHz, muted.`
@@ -107,8 +108,9 @@ and the correct MIME type for `.wasm` files.
 11. Console: **Pause log** holds new lines; **Resume log** shows them.
     **Wrap** turns line wrap on and off. **Clear** empties the log.
     **Save...** downloads the UART log as `es3c28p-uart-<time>.log`.
-12. Press and drag on the LCD. The marker appears, the log shows `TOUCH:`
-    lines, and the Touch wire lights up.
+12. Tap the LCD. The test screen redraws at once, the log shows
+    `TOUCH:` and `SCREEN:` lines, and the Touch wire lights up. Drag also
+    prints `TOUCH:` lines.
 13. Click **Landscape**. The picture turns 90 degrees anticlockwise and the
     white body becomes 320 x 240. Tap the top-left corner: the panel reports
     x=239 y=0. Click **Landscape** again to return to portrait.

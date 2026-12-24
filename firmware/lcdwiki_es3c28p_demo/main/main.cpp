@@ -2,9 +2,10 @@
 //
 // Order of work, printed as STAGE lines so the emulator can match them:
 //   display -> touch -> audio -> led -> tone -> sd -> battery -> ready
-// Then it polls the touch panel, draws a marker where a finger is, and
-// prints TOUCH lines. It reads the battery every 5 s and prints a BATTERY
-// line when the voltage changes.
+// Then it shows the embedded test screens: each screen stays for 2 s, and a
+// tap on the touch panel moves to the next screen at once. It prints TOUCH
+// and SCREEN lines. It reads the battery every 5 s and prints a BATTERY line
+// when the voltage changes.
 
 #include <cstdint>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include "freertos/task.h"
 #include "lcd.hpp"
 #include "led.hpp"
+#include "screens.hpp"
 #include "storage.hpp"
 #include "touch.hpp"
 
@@ -52,8 +54,7 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(init_i2c());
 
     ESP_ERROR_CHECK(lcd::init());
-    lcd::draw_test_pattern();
-    ESP_ERROR_CHECK(lcd::flush());
+    ESP_ERROR_CHECK(screens::show(0));
     std::printf("STAGE: display ready\n");
 
     ESP_ERROR_CHECK(touch::init(s_bus));
@@ -84,41 +85,46 @@ extern "C" void app_main(void)
 
     std::printf("STAGE: ready\n");
 
+    int screen = 0;
     bool was_touched = false;
     uint16_t last_x = 0;
     uint16_t last_y = 0;
-    TickType_t last_battery = xTaskGetTickCount();
-    const auto flush_marker = [](int x, int y) {
-        if (lcd::flush_marker(x, y) != ESP_OK) {
-            std::printf("ERROR: display flush failed\n");
+    TickType_t last_screen = xTaskGetTickCount();
+    TickType_t last_battery = last_screen;
+    const auto show_screen = [](int index) {
+        if (screens::show(index) != ESP_OK) {
+            std::printf("ERROR: screen %d failed\n", index + 1);
         }
     };
 
     for (;;) {
+        TickType_t now = xTaskGetTickCount();
         bool touched = false;
         uint16_t x = 0;
         uint16_t y = 0;
         if (touch::read(touched, x, y) == ESP_OK) {
             if (touched && (!was_touched || x != last_x || y != last_y)) {
                 std::printf("TOUCH: x=%u y=%u\n", static_cast<unsigned>(x), static_cast<unsigned>(y));
-                if (was_touched) {
-                    lcd::restore_marker(last_x, last_y);
-                    flush_marker(last_x, last_y);
+                if (!was_touched) {
+                    screen = (screen + 1) % screens::count();
+                    show_screen(screen);
+                    last_screen = now;
                 }
-                lcd::draw_marker(x, y);
-                flush_marker(x, y);
                 was_touched = true;
                 last_x = x;
                 last_y = y;
             } else if (!touched && was_touched) {
                 std::printf("TOUCH: released\n");
-                lcd::restore_marker(last_x, last_y);
-                flush_marker(last_x, last_y);
                 was_touched = false;
             }
         }
 
-        TickType_t now = xTaskGetTickCount();
+        if (now - last_screen >= pdMS_TO_TICKS(2000)) {
+            screen = (screen + 1) % screens::count();
+            show_screen(screen);
+            last_screen = now;
+        }
+
         if (now - last_battery >= pdMS_TO_TICKS(5000)) {
             last_battery = now;
             uint32_t new_adc_mv = 0;

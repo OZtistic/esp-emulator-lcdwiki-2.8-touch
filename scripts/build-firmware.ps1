@@ -3,6 +3,8 @@ Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue
 Remove-Item Env:MSYS -ErrorAction SilentlyContinue
 . 'C:\esp\v6.1.1\esp-idf\export.ps1' | Out-Null
 $proj = (Resolve-Path (Join-Path $PSScriptRoot '..\firmware\lcdwiki_es3c28p_demo')).Path
+& python (Join-Path $PSScriptRoot 'make-screens-data.py')
+if ($LASTEXITCODE -ne 0) { exit 1 }
 Set-Location $proj
 if (-not (Test-Path 'sdkconfig')) {
     idf.py set-target esp32s3

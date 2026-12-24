@@ -93,6 +93,10 @@ esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin \
     --psram-size 8M --cosim-board board.json --control-tcp 127.0.0.1:5556
 ```
 
+The demo firmware has the test screen from `test-screens/` built in. It
+redraws it every 2 s. A tap on the touch panel redraws it at once. It prints
+`SCREEN: 1/1 <file>` lines.
+
 ## What you can send
 
 One command a line to the control channel, one answer a line:
@@ -126,12 +130,13 @@ To show a PNG from `test-screens/`, keep the emulator running with
 
 ```sh
 python3 scripts/show-es3c28p-screen.py --port 5556 \
-    test-screens/01-larky-test-pattern-color-bars.png
+    test-screens/01-abc-pm5544-australia-1981.png
 ```
 
 The tool converts the PNG to RGB565 and sends it in chunks. Add `--check` to
 read the frame back and compare it with the PNG. The firmware is not told
-about the picture, so the next touch redraws its own colour bars over it.
+about the picture, so the next screen change or tap draws a firmware test
+screen over it.
 
 ## Build the pieces yourself
 
@@ -159,11 +164,12 @@ The script:
 
 It exits non-zero if a part or firmware build fails, a `STAGE:` line is
 missing or out of order, an LCD frame is wrong, or `tone.wav` is missing or
-wrong. It checks all five part states, the colour-bar, touch marker and
-loaded-image frames, touch down and release, the battery voltage change,
-the LED colour, the SD mount and file, codec playback, the muted microphone
-state (`mic-enabled=true`, `mic-muted=true`, `record-hz=16000`), and the 11
-melody note pitches. The temporary folder is removed at the end.
+wrong. It checks all five part states, the test-screen frames (at boot, on
+the 2 s timer and on a tap), the loaded-image frame,
+touch down and release, the battery voltage change, the LED colour, the SD
+mount and file, codec playback, the muted microphone state
+(`mic-enabled=true`, `mic-muted=true`, `record-hz=16000`), and the 11 melody
+note pitches. The temporary folder is removed at the end.
 
 It needs Windows PowerShell, cargo with `wasm32-unknown-unknown`, ESP-IDF at
 `C:\esp\v6.1.1\esp-idf`, and WSL Debian with `python3` and `esp-emu` in

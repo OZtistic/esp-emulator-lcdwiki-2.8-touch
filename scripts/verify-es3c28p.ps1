@@ -101,6 +101,11 @@ try {
     Write-Host "== Staging run files in $stage"
     Copy-Item -LiteralPath (Join-Path $root 'examples\boards\lcdwiki_es3c28p\board.json') -Destination (Join-Path $stage 'board.json')
     Copy-Item -LiteralPath $firmware -Destination (Join-Path $stage 'lcdwiki_es3c28p_demo.bin')
+    $screenHashes = Join-Path $root 'firmware\lcdwiki_es3c28p_demo\main\screens.sha256'
+    if (-not (Test-Path -LiteralPath $screenHashes)) {
+        throw "screen hash list is missing: $screenHashes"
+    }
+    Copy-Item -LiteralPath $screenHashes -Destination (Join-Path $stage 'screens.sha256')
     foreach ($part in $parts) {
         Copy-Item -LiteralPath $wasmFiles[$part] -Destination (Join-Path $stage "$part.wasm")
     }
