@@ -427,6 +427,51 @@ void testSdCardStateParsing() {
     CHECK(state.note.isEmpty());
 }
 
+void testSdCardCorruptRootGuard() {
+    const QString corruptNote = QStringLiteral(
+        "Card root looks corrupt: non-printable file names skipped.");
+    const QStringList badLines = {
+        QStringLiteral("SD: file bad") + QChar(0x03) + QStringLiteral("name.txt"),
+        QStringLiteral("SD: file bad") + QChar(0xfffd) + QStringLiteral("name.txt"),
+        QStringLiteral("SD: file line") + QChar(0x2028) + QStringLiteral("break.txt"),
+        QStringLiteral("SD: file para") + QChar(0x2029) + QStringLiteral("break.txt"),
+        QStringLiteral("SD: file soft") + QChar(0x00ad) + QStringLiteral("hyphen.txt"),
+        QStringLiteral("SD: file \ttab.txt"),
+        QStringLiteral("SD: file lead\tname.txt"),
+        QStringLiteral("SD: file lone") + QChar(0xd800) + QStringLiteral("surrogate.txt"),
+        QStringLiteral("SD: file unassigned") + QChar(0xfdd0) + QStringLiteral(".txt"),
+    };
+    for (const QString& line : badLines) {
+        SdCardState state;
+        CHECK(applySdCardLine(QStringLiteral("SD: mounted 4 MiB"), &state));
+        CHECK(applySdCardLine(QStringLiteral("SD: file good.txt"), &state));
+        CHECK(state.note.isEmpty());
+        CHECK(applySdCardLine(line, &state));
+        CHECK(state.files == QStringList{QStringLiteral("good.txt")});
+        CHECK(state.note == corruptNote);
+
+        // The note stays after a later valid name, and a new mount clears it.
+        CHECK(applySdCardLine(QStringLiteral("SD: file after.txt"), &state));
+        CHECK(state.files == QStringList({QStringLiteral("good.txt"),
+                                          QStringLiteral("after.txt")}));
+        CHECK(state.note == corruptNote);
+        CHECK(applySdCardLine(QStringLiteral("SD: mounted 4 MiB"), &state));
+        CHECK(state.files.isEmpty());
+        CHECK(state.note.isEmpty());
+    }
+
+    SdCardState state;
+    CHECK(applySdCardLine(QStringLiteral("SD: mounted 4 MiB"), &state));
+    const QString printableUnicode = QStringLiteral("SD: file caf") + QChar(0x00e9) +
+                                      QStringLiteral(".txt");
+    CHECK(applySdCardLine(printableUnicode, &state));
+    CHECK(applySdCardLine(QStringLiteral("SD: file my notes.txt"), &state));
+    CHECK(state.files == QStringList({QStringLiteral("caf") + QChar(0x00e9) +
+                                          QStringLiteral(".txt"),
+                                      QStringLiteral("my notes.txt")}));
+    CHECK(state.note.isEmpty());
+}
+
 void testSetupRunFiles() {
     QTemporaryDir temp;
     CHECK(temp.isValid());
@@ -718,6 +763,7 @@ int main(int argc, char** argv) {
     testLedStateParsing();
     testRadioStateParsing();
     testSdCardStateParsing();
+    testSdCardCorruptRootGuard();
     testSetupRunFiles();
     testBleSettings();
     testRunFolderCheck();

@@ -185,6 +185,8 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   not list ...`. It also shows `Mounted: no` with a plain note when the image
   is invalid (`Card image is invalid or unreadable.`) or when `card.img` is
   missing from the run folder (`card.img is missing from the run folder.`).
+  It skips root file names with non-printable characters and shows
+  `Card root looks corrupt: non-printable file names skipped.`
   Start and Attach reset it to `-`. Stop or a UART disconnect resets it too.
   On Attach to an emulator that already booted, the dock stays at `-` and
   shows `Press Reset to read the SD card.` until a Reset prints the SD lines

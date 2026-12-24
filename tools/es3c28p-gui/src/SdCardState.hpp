@@ -35,6 +35,23 @@ inline void setSdCardUnknown(SdCardState* state, const QString& note) {
     state->note = note;
 }
 
+inline bool isPrintableSdFileName(const QString& name) {
+    if (name.isEmpty()) {
+        return false;
+    }
+    for (const QChar ch : name) {
+        const QChar::Category category = ch.category();
+        if (ch == QChar(0xfffd) || category == QChar::Other_Control ||
+            category == QChar::Other_Format || category == QChar::Other_Surrogate ||
+            category == QChar::Other_NotAssigned ||
+            category == QChar::Separator_Line ||
+            category == QChar::Separator_Paragraph) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Apply one firmware UART line from the demo's storage.cpp output.
 inline bool applySdCardLine(const QString& line, SdCardState* state) {
     if (!state) {
@@ -69,7 +86,13 @@ inline bool applySdCardLine(const QString& line, SdCardState* state) {
         if (state->mount != SdCardState::Mount::Mounted) {
             return false;
         }
-        const QString name = line.mid(9).trimmed();
+        const QString rawName = line.mid(9);
+        if (!isPrintableSdFileName(rawName)) {
+            state->note = QStringLiteral(
+                "Card root looks corrupt: non-printable file names skipped.");
+            return true;
+        }
+        const QString name = rawName.trimmed();
         if (name.isEmpty()) {
             return false;
         }
