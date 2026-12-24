@@ -22,6 +22,7 @@
 #include "EmuProcessCommand.hpp"
 #include "FrameStore.hpp"
 #include "LedState.hpp"
+#include "RadioState.hpp"
 #include "RenderPoll.hpp"
 #include "RunFiles.hpp"
 #include "SdCardState.hpp"
@@ -307,6 +308,33 @@ void testLedStateParsing() {
     CHECK(!parseLedState(QStringLiteral("ok frames=1 pixels=1 0=#001000 1=#001000"),
                          &state));
     CHECK(state.colors.isEmpty());
+}
+
+void testRadioStateParsing() {
+    RadioState state;
+    const QString good = QStringLiteral(
+        "[INFO  machine] WiFi SoftAP: WPA2/WPA3 transition enabled (PWE Both) "
+        "for SSID 'myssid'");
+    CHECK(applyRadioLine(good, &state));
+    CHECK(state.wifiSoftAp);
+    CHECK(state.wifiSsid == QStringLiteral("myssid"));
+    CHECK(state.wifiSecurity ==
+          QStringLiteral("WPA2/WPA3 transition enabled (PWE Both)"));
+
+    CHECK(applyRadioLine(
+        QStringLiteral("WiFi SoftAP: WPA2-PSK for SSID 'lab ap'\r"), &state));
+    CHECK(state.wifiSsid == QStringLiteral("lab ap"));
+    CHECK(state.wifiSecurity == QStringLiteral("WPA2-PSK"));
+
+    CHECK(!applyRadioLine(QStringLiteral("STAGE: ready"), &state));
+    CHECK(!applyRadioLine(QStringLiteral("WiFi SoftAP: for SSID 'myssid'"), &state));
+    CHECK(!applyRadioLine(QStringLiteral("WiFi SoftAP: WPA2 for SSID ''"), &state));
+    CHECK(!applyRadioLine(QStringLiteral("WiFi SoftAP: WPA2 for SSID 'myssid"), &state));
+    CHECK(!applyRadioLine(QStringLiteral("WiFi SoftAP: WPA2 for SSID"), &state));
+    CHECK(!applyRadioLine(QStringLiteral("WiFi SoftAP:"), &state));
+    CHECK(state.wifiSoftAp);
+    CHECK(state.wifiSsid == QStringLiteral("lab ap"));
+    CHECK(state.wifiSecurity == QStringLiteral("WPA2-PSK"));
 }
 
 void testSdCardStateParsing() {
@@ -624,6 +652,7 @@ int main(int argc, char** argv) {
     testBatteryStateParsing();
     testAudioStateParsing();
     testLedStateParsing();
+    testRadioStateParsing();
     testSdCardStateParsing();
     testSetupRunFiles();
     testRunFolderCheck();

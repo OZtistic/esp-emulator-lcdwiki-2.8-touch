@@ -40,6 +40,7 @@
 #include "BatteryState.hpp"
 #include "LedDock.hpp"
 #include "LedState.hpp"
+#include "RadioDock.hpp"
 #include "RunFiles.hpp"
 #include "SdCardDock.hpp"
 #include "DisplayCanvas.hpp"
@@ -66,8 +67,13 @@ QString findRepoRoot() {
 
 } // namespace
 
-MainWindow::MainWindow(QWidget* parent)
-    : QMainWindow(parent), m_process(new EmuProcess(this)) {
+MainWindow::MainWindow(QWidget* parent) : MainWindow(static_cast<EmuProcess*>(nullptr), parent) {}
+
+MainWindow::MainWindow(EmuProcess* process, QWidget* parent)
+    : QMainWindow(parent), m_process(process ? process : new EmuProcess(this)) {
+    if (process) {
+        process->setParent(this);
+    }
     m_settings.load();
     setupUi();
     restoreWindowLayout();
@@ -156,7 +162,9 @@ void MainWindow::setupUi() {
     toolbar->setToolButtonStyle(Qt::ToolButtonTextOnly);
 
     m_startAction = toolbar->addAction(tr("Start"));
+    m_startAction->setObjectName(QStringLiteral("StartAction"));
     m_stopAction = toolbar->addAction(tr("Stop"));
+    m_stopAction->setObjectName(QStringLiteral("StopAction"));
     m_attachAction = toolbar->addAction(tr("Attach..."));
     m_setupAction = toolbar->addAction(tr("Setup..."));
     toolbar->addSeparator();
@@ -216,12 +224,17 @@ void MainWindow::setupUi() {
     m_audioDock = new AudioDock(this);
     addDockWidget(Qt::LeftDockWidgetArea, m_audioDock);
     connect(m_audioDock, &AudioDock::toneRequested, this, &MainWindow::onAudioToneRequested);
+    m_radioDock = new RadioDock(this);
+    addDockWidget(Qt::LeftDockWidgetArea, m_radioDock);
+    splitDockWidget(m_audioDock, m_radioDock, Qt::Vertical);
     connect(m_batteryDock, &BatteryDock::voltageRequested, this,
             &MainWindow::onBatteryVoltageRequested);
 
     m_connLabel = new QLabel(tr("Stopped"), this);
+    m_connLabel->setObjectName(QStringLiteral("ConnectionLabel"));
     m_connLabel->setMinimumWidth(180);
     m_stageLabel = new QLabel(tr("Stage: -"), this);
+    m_stageLabel->setObjectName(QStringLiteral("StageLabel"));
     m_stageLabel->setMinimumWidth(120);
     m_touchLabel = new QLabel(tr("Panel: -"), this);
     m_touchLabel->setMinimumWidth(100);
@@ -444,6 +457,7 @@ void MainWindow::clearRunState() {
         m_ledDock->reset();
     }
     m_audioDock->reset();
+    m_radioDock->reset();
     if (m_sdDock) {
         m_sdDock->reset();
     }
@@ -473,6 +487,10 @@ void MainWindow::onStartClicked() {
     const QString runFolder = m_settings.runFolder.trimmed();
     if (distro.isEmpty() || runFolder.isEmpty()) {
         showRunFilesMessage(tr("Set the WSL distro and run folder in Setup."));
+        return;
+    }
+    if (!m_process->needsRunFolderCheck()) {
+        startEmulator();
         return;
     }
     const QList<SetupFile> files = setupRunFiles(findRepoRoot(), m_settings.cardImage);
@@ -582,12 +600,16 @@ void MainWindow::onAttachClicked() {
         return;
     }
 
-    m_settings.host = hostEdit->text().trimmed();
+    attachToHost(hostEdit->text(), quint16(uartSpin->value()), quint16(controlSpin->value()));
+}
+
+void MainWindow::attachToHost(const QString& host, quint16 uartPort, quint16 controlPort) {
+    m_settings.host = host.trimmed();
     if (m_settings.host.isEmpty()) {
         m_settings.host = QStringLiteral("127.0.0.1");
     }
-    m_settings.uartPort = quint16(uartSpin->value());
-    m_settings.controlPort = quint16(controlSpin->value());
+    m_settings.uartPort = uartPort;
+    m_settings.controlPort = controlPort;
     m_settings.save();
 
     m_attachedMode = true;
@@ -937,6 +959,7 @@ void MainWindow::onControlConnected(bool connected) {
         m_ledDock->reset();
     }
     m_audioDock->setConnected(false);
+    m_radioDock->reset();
     m_pingLabel->setText(tr("Ping: -"));
     appendLogLine(tr("[gui] control disconnected"), true);
     if (m_state == SessionState::Connected) {
@@ -1165,6 +1188,7 @@ void MainWindow::onEmuOutput(const QString& line) {
         return;
     }
     appendLogLine(QStringLiteral("[emu] ") + line, true);
+    m_radioDock->applyEmulatorLine(line);
     if (m_sdDock && isMissingSdImageError(line)) {
         m_sdDock->setMissingImage();
     }

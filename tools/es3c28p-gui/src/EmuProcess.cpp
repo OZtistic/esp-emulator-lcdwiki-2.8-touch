@@ -62,6 +62,10 @@ bool EmuProcess::isActive() const {
     return m_process.state() != QProcess::NotRunning || m_stopping;
 }
 
+bool EmuProcess::needsRunFolderCheck() const {
+    return true;
+}
+
 void EmuProcess::start(const QString& distro, const QString& runFolder, quint16 uartPort,
                        quint16 controlPort) {
     if (m_process.state() != QProcess::NotRunning || m_stopping) {

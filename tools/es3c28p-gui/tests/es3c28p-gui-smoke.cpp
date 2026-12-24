@@ -1,0 +1,505 @@
+#include <QAction>
+#include <QApplication>
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QDockWidget>
+#include <QElapsedTimer>
+#include <QHostAddress>
+#include <QLabel>
+#include <QMainWindow>
+#include <QMetaType>
+#include <QSet>
+#include <QSettings>
+#include <QSize>
+#include <QString>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QToolBar>
+
+#include <cstdio>
+
+#include "EmuProcess.hpp"
+#include "FrameStore.hpp"
+#include "MainWindow.hpp"
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void check(bool ok, const char* expression, int line) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::fprintf(stderr, "FAIL line %d: %s\n", line, expression);
+    }
+}
+
+#define CHECK(expression) check((expression), #expression, __LINE__)
+
+template <typename Predicate>
+bool waitUntil(Predicate condition, int timeoutMs = 5000) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!condition()) {
+        if (timer.elapsed() > timeoutMs) {
+            return false;
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    return true;
+}
+
+void showHidden(QWidget* widget) {
+    widget->setAttribute(Qt::WA_DontShowOnScreen, true);
+    widget->show();
+}
+
+void closeHidden(QWidget* widget) {
+    showHidden(widget);
+    widget->close();
+}
+
+class FakeEmuProcess : public EmuProcess {
+public:
+    int startCount = 0;
+    int stopCount = 0;
+    QString lastDistro;
+    QString lastRunFolder;
+    quint16 lastUartPort = 0;
+    quint16 lastControlPort = 0;
+
+    void start(const QString& distro, const QString& runFolder, quint16 uartPort,
+               quint16 controlPort) override {
+        ++startCount;
+        lastDistro = distro;
+        lastRunFolder = runFolder;
+        lastUartPort = uartPort;
+        lastControlPort = controlPort;
+        m_running = true;
+        emit runningChanged(true);
+    }
+
+    void stop() override {
+        if (m_stopping || !m_running) {
+            return;
+        }
+        ++stopCount;
+        m_stopping = true;
+        emit stoppingChanged(true);
+        QTimer::singleShot(10, this, [this] {
+            if (!m_stopping) {
+                return;
+            }
+            m_running = false;
+            emit runningChanged(false);
+            m_stopping = false;
+            emit stoppingChanged(false);
+        });
+    }
+
+    bool isRunning() const override { return m_running; }
+    bool isStopping() const override { return m_stopping; }
+    bool isActive() const override { return m_running || m_stopping; }
+    bool needsRunFolderCheck() const override { return false; }
+
+private:
+    bool m_running = false;
+    bool m_stopping = false;
+};
+
+class FakeTcpServer : public QObject {
+public:
+    explicit FakeTcpServer(QObject* parent = nullptr) : QObject(parent) {
+        connect(&m_server, &QTcpServer::newConnection, this, &FakeTcpServer::onNewConnection);
+    }
+
+    bool listen() { return m_server.listen(QHostAddress::LocalHost, 0); }
+    quint16 port() const { return m_server.serverPort(); }
+
+    int connections = 0;
+    int disconnects = 0;
+
+protected:
+    virtual void onPeerConnected(QTcpSocket* socket) = 0;
+    QTcpSocket* peer() const { return m_peer; }
+
+private:
+    void onNewConnection() {
+        while (m_server.hasPendingConnections()) {
+            QTcpSocket* socket = m_server.nextPendingConnection();
+            if (m_peer) {
+                m_peer->disconnect(this);
+                m_peer->abort();
+                m_peer->deleteLater();
+            }
+            m_peer = socket;
+            ++connections;
+            connect(socket, &QTcpSocket::disconnected, this, [this, socket] {
+                if (socket != m_peer) {
+                    return;
+                }
+                m_peer = nullptr;
+                ++disconnects;
+                socket->deleteLater();
+            });
+            onPeerConnected(socket);
+        }
+    }
+
+    QTcpServer m_server;
+    QTcpSocket* m_peer = nullptr;
+};
+
+class FakeControlServer : public FakeTcpServer {
+public:
+    using FakeTcpServer::FakeTcpServer;
+
+    bool hasCommand(const QString& command) const { return commands.contains(command); }
+
+private:
+    static QByteArray replyFor(const QString& command) {
+        if (command == QStringLiteral("part display input redraw") ||
+            command == QStringLiteral("part display render") ||
+            command == QStringLiteral("ping")) {
+            return QByteArrayLiteral("ok");
+        }
+        if (command == QStringLiteral("part battery state")) {
+            return QByteArrayLiteral("ok adc_mv=1850 battery_mv=3700");
+        }
+        if (command == QStringLiteral("part led state")) {
+            return QByteArrayLiteral("ok frames=0 pixels=0");
+        }
+        if (command == QStringLiteral("part codec state")) {
+            return QByteArrayLiteral(
+                "ok playing=false level-dbfs=-99 volume-db=0 muted=false "
+                "amplifier=true play-hz=16000 record-hz=16000 tone-hz=0");
+        }
+        return QByteArrayLiteral("err unknown command");
+    }
+
+    void onPeerConnected(QTcpSocket* socket) override {
+        m_buffer.clear();
+        connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
+            if (socket != peer()) {
+                return;
+            }
+            readCommands();
+        });
+    }
+
+    void readCommands() {
+        QTcpSocket* socket = peer();
+        m_buffer.append(socket->readAll());
+        for (;;) {
+            const qsizetype pos = m_buffer.indexOf('\n');
+            if (pos < 0) {
+                break;
+            }
+            QByteArray line = m_buffer.left(pos);
+            m_buffer.remove(0, pos + 1);
+            while (line.endsWith('\r')) {
+                line.chop(1);
+            }
+            const QString command = QString::fromUtf8(line).trimmed();
+            if (command.isEmpty()) {
+                continue;
+            }
+            commands.insert(command);
+            socket->write(replyFor(command) + QByteArrayLiteral("\n"));
+            socket->flush();
+        }
+    }
+
+    QByteArray m_buffer;
+    QSet<QString> commands;
+};
+
+class FakeUartServer : public FakeTcpServer {
+public:
+    using FakeTcpServer::FakeTcpServer;
+
+private:
+    void onPeerConnected(QTcpSocket* socket) override {
+        socket->write("STAGE: boot\nSTAGE: ready\n");
+        socket->flush();
+    }
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    QTemporaryDir settingsDir;
+    if (!settingsDir.isValid()) {
+        std::fprintf(stderr, "es3c28p-gui-smoke: settings temp folder failed\n");
+        return 1;
+    }
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+
+    QApplication app(argc, argv);
+    QApplication::setOrganizationName(QStringLiteral("OZtistic"));
+    QApplication::setApplicationName(QStringLiteral("es3c28p-gui-smoke"));
+    qRegisterMetaType<FrameUpdate>("FrameUpdate");
+
+    FakeControlServer startControl;
+    FakeUartServer startUart;
+    FakeControlServer attachControl;
+    FakeUartServer attachUart;
+    CHECK(startControl.listen());
+    CHECK(startUart.listen());
+    CHECK(attachControl.listen());
+    CHECK(attachUart.listen());
+    if (startControl.port() == 0 || startUart.port() == 0 ||
+        attachControl.port() == 0 || attachUart.port() == 0) {
+        std::fprintf(stderr, "es3c28p-gui-smoke: fake server start failed\n");
+        return 1;
+    }
+
+    {
+        QSettings store;
+        store.setValue(QStringLiteral("connection/host"), QStringLiteral("127.0.0.1"));
+        store.setValue(QStringLiteral("connection/uartPort"), startUart.port());
+        store.setValue(QStringLiteral("connection/controlPort"), startControl.port());
+        store.setValue(QStringLiteral("emulator/wslDistro"), QStringLiteral("SmokeDistro"));
+        store.setValue(QStringLiteral("emulator/runFolder"), QStringLiteral("/smoke/run"));
+        store.sync();
+    }
+
+    FakeEmuProcess* fakeProcess = new FakeEmuProcess();
+    MainWindow window(fakeProcess);
+
+    QAction* startAction = window.findChild<QAction*>(QStringLiteral("StartAction"));
+    QAction* stopAction = window.findChild<QAction*>(QStringLiteral("StopAction"));
+    QLabel* connectionLabel = window.findChild<QLabel*>(QStringLiteral("ConnectionLabel"));
+    QLabel* stageLabel = window.findChild<QLabel*>(QStringLiteral("StageLabel"));
+    CHECK(startAction != nullptr);
+    CHECK(stopAction != nullptr);
+    CHECK(connectionLabel != nullptr);
+    CHECK(stageLabel != nullptr);
+    if (!startAction || !stopAction || !connectionLabel || !stageLabel) {
+        return 1;
+    }
+
+    CHECK(startAction->isEnabled());
+    CHECK(!stopAction->isEnabled());
+    CHECK(connectionLabel->text() == QStringLiteral("Stopped"));
+
+    // Start: fake process launches, control and UART connect, and the dock poll
+    // commands reach the fake control server.
+    startAction->trigger();
+    CHECK(fakeProcess->startCount == 1);
+    CHECK(fakeProcess->lastDistro == QStringLiteral("SmokeDistro"));
+    CHECK(fakeProcess->lastRunFolder == QStringLiteral("/smoke/run"));
+    CHECK(fakeProcess->lastUartPort == startUart.port());
+    CHECK(fakeProcess->lastControlPort == startControl.port());
+    CHECK(waitUntil([&] {
+        return startControl.connections >= 1 && startUart.connections >= 1 &&
+               startControl.hasCommand(QStringLiteral("part display input redraw")) &&
+               startControl.hasCommand(QStringLiteral("part display render")) &&
+               startControl.hasCommand(QStringLiteral("part battery state")) &&
+               startControl.hasCommand(QStringLiteral("part led state")) &&
+               startControl.hasCommand(QStringLiteral("part codec state")) &&
+               startControl.hasCommand(QStringLiteral("ping")) &&
+               stageLabel->text() == QStringLiteral("Stage: ready") &&
+               connectionLabel->text() == QStringLiteral("Connected (WSL)");
+    }));
+    CHECK(!startAction->isEnabled());
+    CHECK(stopAction->isEnabled());
+
+    // Stop: fake process stops, sockets close, and the window returns to Stopped.
+    stopAction->trigger();
+    CHECK(fakeProcess->stopCount == 1);
+    CHECK(waitUntil([&] {
+        return !fakeProcess->isActive() &&
+               connectionLabel->text() == QStringLiteral("Stopped") &&
+               startAction->isEnabled() && !stopAction->isEnabled() &&
+               startControl.disconnects >= 1 && startUart.disconnects >= 1;
+    }));
+
+    // Attach: connect to a second fake server pair without starting a process.
+    window.attachToHost(QStringLiteral("127.0.0.1"), attachUart.port(), attachControl.port());
+    CHECK(fakeProcess->startCount == 1);
+    CHECK(waitUntil([&] {
+        return attachControl.connections >= 1 && attachUart.connections >= 1 &&
+               attachControl.hasCommand(QStringLiteral("part display input redraw")) &&
+               attachControl.hasCommand(QStringLiteral("part display render")) &&
+               attachControl.hasCommand(QStringLiteral("part battery state")) &&
+               attachControl.hasCommand(QStringLiteral("part led state")) &&
+               attachControl.hasCommand(QStringLiteral("part codec state")) &&
+               stageLabel->text() == QStringLiteral("Stage: ready") &&
+               connectionLabel->text() == QStringLiteral("Connected (attached)");
+    }));
+    CHECK(!startAction->isEnabled());
+    CHECK(stopAction->isEnabled());
+    {
+        QSettings store;
+        CHECK(store.value(QStringLiteral("connection/uartPort")).toUInt() == attachUart.port());
+        CHECK(store.value(QStringLiteral("connection/controlPort")).toUInt() ==
+              attachControl.port());
+    }
+
+    // Stop in attached mode disconnects only, with no process stop call.
+    stopAction->trigger();
+    CHECK(fakeProcess->stopCount == 1);
+    CHECK(waitUntil([&] {
+        return connectionLabel->text() == QStringLiteral("Stopped") &&
+               startAction->isEnabled() && !stopAction->isEnabled() &&
+               attachControl.disconnects >= 1 && attachUart.disconnects >= 1;
+    }));
+
+    // Layout save: close the shown window and check that the geometry and
+    // dock state are written and restored, including a floating dock.
+    window.resize(1000, 720);
+    QDockWidget* audioDock = window.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
+    CHECK(audioDock != nullptr);
+    if (audioDock) {
+        audioDock->setFloating(true);
+    }
+    showHidden(&window);
+    QCoreApplication::processEvents();
+    window.close();
+    {
+        QSettings saved;
+        CHECK(!saved.value(QStringLiteral("window/geometry")).toByteArray().isEmpty());
+        CHECK(!saved.value(QStringLiteral("window/dockState")).toByteArray().isEmpty());
+    }
+    {
+        FakeEmuProcess* restoredProcess = new FakeEmuProcess();
+        MainWindow restored(restoredProcess);
+        CHECK(restored.size() == QSize(1000, 720));
+        QDockWidget* restoredAudio =
+            restored.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
+        CHECK(restoredAudio != nullptr);
+        if (restoredAudio) {
+            CHECK(restoredAudio->isFloating());
+        }
+        closeHidden(&restored);
+    }
+
+    // Invalid saved data must leave the default window size and dock layout.
+    {
+        QSettings store;
+        store.setValue(QStringLiteral("window/geometry"), QByteArrayLiteral("invalid"));
+        store.setValue(QStringLiteral("window/dockState"), QByteArrayLiteral("invalid"));
+        store.sync();
+    }
+    {
+        FakeEmuProcess* fallbackProcess = new FakeEmuProcess();
+        MainWindow fallback(fallbackProcess);
+        CHECK(fallback.size() == QSize(940, 800));
+        QDockWidget* audio = fallback.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
+        QDockWidget* battery =
+            fallback.findChild<QDockWidget*>(QStringLiteral("BatteryDock"));
+        QDockWidget* logDock =
+            fallback.findChild<QDockWidget*>(QStringLiteral("UartLogDock"));
+        CHECK(audio != nullptr);
+        CHECK(battery != nullptr);
+        CHECK(logDock != nullptr);
+        if (audio) {
+            CHECK(!audio->isFloating());
+            CHECK(fallback.dockWidgetArea(audio) == Qt::LeftDockWidgetArea);
+        }
+        if (battery) {
+            CHECK(fallback.dockWidgetArea(battery) == Qt::RightDockWidgetArea);
+        }
+        if (logDock) {
+            CHECK(fallback.dockWidgetArea(logDock) == Qt::BottomDockWidgetArea);
+        }
+        closeHidden(&fallback);
+    }
+
+    // Save timing: close while the process is active must wait for the stop
+    // and save the layout only when the close is accepted.
+    {
+        QSettings store;
+        store.remove(QStringLiteral("window/geometry"));
+        store.remove(QStringLiteral("window/dockState"));
+        store.setValue(QStringLiteral("connection/uartPort"), startUart.port());
+        store.setValue(QStringLiteral("connection/controlPort"), startControl.port());
+        store.sync();
+    }
+    {
+        const int beforeControl = startControl.connections;
+        const int beforeUart = startUart.connections;
+        FakeEmuProcess* closeProcess = new FakeEmuProcess();
+        MainWindow closingWindow(closeProcess);
+        showHidden(&closingWindow);
+        QAction* start = closingWindow.findChild<QAction*>(QStringLiteral("StartAction"));
+        QLabel* connection =
+            closingWindow.findChild<QLabel*>(QStringLiteral("ConnectionLabel"));
+        CHECK(start != nullptr);
+        CHECK(connection != nullptr);
+        if (start && connection) {
+            start->trigger();
+            CHECK(waitUntil([&] {
+                return startControl.connections > beforeControl &&
+                       startUart.connections > beforeUart &&
+                       connection->text() == QStringLiteral("Connected (WSL)");
+            }));
+            closingWindow.close();
+            CHECK(closeProcess->stopCount == 1);
+            CHECK(closingWindow.isVisible());
+            QSettings store;
+            store.sync();
+            CHECK(!store.contains(QStringLiteral("window/geometry")));
+            CHECK(!store.contains(QStringLiteral("window/dockState")));
+            CHECK(waitUntil([&] {
+                if (closeProcess->isActive() || closingWindow.isVisible()) {
+                    return false;
+                }
+                QSettings saved;
+                saved.sync();
+                return saved.contains(QStringLiteral("window/geometry")) &&
+                       saved.contains(QStringLiteral("window/dockState"));
+            }));
+        }
+    }
+
+    // An older saved dock state with no RadioDock must keep the new dock.
+    QByteArray oldDockState;
+    {
+        QMainWindow oldWindow;
+        QToolBar* bar = oldWindow.addToolBar(QStringLiteral("Main"));
+        bar->setObjectName(QStringLiteral("MainToolBar"));
+        const auto addDock = [&](const QString& name, Qt::DockWidgetArea area) {
+            QDockWidget* dock = new QDockWidget(name, &oldWindow);
+            dock->setObjectName(name);
+            oldWindow.addDockWidget(area, dock);
+        };
+        addDock(QStringLiteral("UartLogDock"), Qt::BottomDockWidgetArea);
+        addDock(QStringLiteral("BatteryDock"), Qt::RightDockWidgetArea);
+        addDock(QStringLiteral("SdCardDock"), Qt::RightDockWidgetArea);
+        addDock(QStringLiteral("LedDock"), Qt::RightDockWidgetArea);
+        addDock(QStringLiteral("AudioDock"), Qt::LeftDockWidgetArea);
+        oldDockState = oldWindow.saveState();
+    }
+    {
+        QSettings store;
+        store.remove(QStringLiteral("window/geometry"));
+        store.setValue(QStringLiteral("window/dockState"), oldDockState);
+        store.sync();
+    }
+    {
+        FakeEmuProcess* oldStateProcess = new FakeEmuProcess();
+        MainWindow oldStateWindow(oldStateProcess);
+        QDockWidget* radio = oldStateWindow.findChild<QDockWidget*>(QStringLiteral("RadioDock"));
+        CHECK(radio != nullptr);
+        if (radio) {
+            CHECK(!radio->isFloating());
+            CHECK(!radio->isHidden());
+            CHECK(oldStateWindow.dockWidgetArea(radio) == Qt::LeftDockWidgetArea);
+        }
+        closeHidden(&oldStateWindow);
+    }
+
+    if (g_failures != 0) {
+        std::fprintf(stderr, "es3c28p-gui-smoke: %d of %d checks failed\n", g_failures,
+                     g_checks);
+        return 1;
+    }
+    std::printf("es3c28p-gui-smoke: all %d checks passed\n", g_checks);
+    return 0;
+}

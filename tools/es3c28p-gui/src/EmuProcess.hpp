@@ -14,14 +14,15 @@ public:
     explicit EmuProcess(QObject* parent = nullptr);
     ~EmuProcess() override;
 
-    void start(const QString& distro, const QString& runFolder, quint16 uartPort,
-               quint16 controlPort);
+    virtual void start(const QString& distro, const QString& runFolder, quint16 uartPort,
+                       quint16 controlPort);
     // Starts the WSL stop helper and returns at once. stoppingChanged(false)
     // follows when the helper and the emulator process have both finished.
-    void stop();
-    bool isRunning() const;
-    bool isStopping() const;
-    bool isActive() const;
+    virtual void stop();
+    virtual bool isRunning() const;
+    virtual bool isStopping() const;
+    virtual bool isActive() const;
+    virtual bool needsRunFolderCheck() const;
 
 signals:
     void runningChanged(bool running);

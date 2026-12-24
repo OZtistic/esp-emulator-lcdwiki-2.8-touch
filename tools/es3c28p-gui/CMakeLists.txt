@@ -8,8 +8,7 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network)
 
-qt_add_executable(es3c28p-gui
-    src/main.cpp
+set(ES3C28P_GUI_SOURCES
     src/MainWindow.hpp
     src/MainWindow.cpp
     src/AudioDock.hpp
@@ -21,6 +20,9 @@ qt_add_executable(es3c28p-gui
     src/LedDock.hpp
     src/LedDock.cpp
     src/LedState.hpp
+    src/RadioDock.hpp
+    src/RadioDock.cpp
+    src/RadioState.hpp
     src/SdCardDock.hpp
     src/SdCardDock.cpp
     src/SdCardState.hpp
@@ -40,6 +42,11 @@ qt_add_executable(es3c28p-gui
     src/RunFiles.hpp
     src/Settings.hpp
     src/Settings.cpp
+)
+
+qt_add_executable(es3c28p-gui
+    src/main.cpp
+    ${ES3C28P_GUI_SOURCES}
 )
 
 target_include_directories(es3c28p-gui PRIVATE src)
@@ -63,7 +70,18 @@ target_link_libraries(es3c28p-gui-tests PRIVATE Qt6::Gui Qt6::Network)
 
 set_target_properties(es3c28p-gui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
 
+qt_add_executable(es3c28p-gui-smoke
+    tests/es3c28p-gui-smoke.cpp
+    ${ES3C28P_GUI_SOURCES}
+)
+
+target_include_directories(es3c28p-gui-smoke PRIVATE src)
+target_link_libraries(es3c28p-gui-smoke PRIVATE Qt6::Widgets Qt6::Network)
+
+set_target_properties(es3c28p-gui-smoke PROPERTIES WIN32_EXECUTABLE FALSE)
+
 if(MSVC)
     target_compile_options(es3c28p-gui PRIVATE /W4 /permissive- /utf-8)
     target_compile_options(es3c28p-gui-tests PRIVATE /W4 /permissive- /utf-8)
+    target_compile_options(es3c28p-gui-smoke PRIVATE /W4 /permissive- /utf-8)
 endif()

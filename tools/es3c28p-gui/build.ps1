@@ -35,4 +35,9 @@ $env:PATH = (Join-Path $qt 'bin') + ';' + $env:PATH
 & $testExe
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+$smokeExe = Join-Path $build 'Release\es3c28p-gui-smoke.exe'
+if (-not (Test-Path $smokeExe)) { throw "smoke test output missing: $smokeExe" }
+& $smokeExe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Get-Item $exe | Select-Object Name, Length

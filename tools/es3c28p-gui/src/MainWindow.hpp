@@ -22,6 +22,7 @@ class AudioDock;
 class BatteryDock;
 class DisplayCanvas;
 class LedDock;
+class RadioDock;
 class SdCardDock;
 class EmuControlClient;
 class EmuProcess;
@@ -31,7 +32,11 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+    // used by the smoke test with a fake process and fake servers
+    explicit MainWindow(EmuProcess* process, QWidget* parent = nullptr);
     ~MainWindow() override;
+
+    void attachToHost(const QString& host, quint16 uartPort, quint16 controlPort);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -111,6 +116,7 @@ private:
     AudioDock* m_audioDock = nullptr;
     BatteryDock* m_batteryDock = nullptr;
     LedDock* m_ledDock = nullptr;
+    RadioDock* m_radioDock = nullptr;
     SdCardDock* m_sdDock = nullptr;
 
     QAction* m_startAction = nullptr;

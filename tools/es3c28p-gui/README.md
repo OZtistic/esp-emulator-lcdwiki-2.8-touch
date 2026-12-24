@@ -1,12 +1,12 @@
-# ES3C28P desktop wrapper (M1 core, battery, SD card, LED, audio docks)
+# ES3C28P desktop wrapper (M1 core, battery, SD card, LED, audio, Wi-Fi/Bluetooth dock)
 
 A Qt 6 Windows app that shows the emulated ES3C28P LCD from the WSL
 emulator. It turns mouse input into touch, shows the firmware UART log,
 and controls the emulator process, chip reset, EN (chip reset pin), and
 run folder setup.
 
-This is milestone M0 and M1, plus the battery, SD card, LED, and audio
-docks from M2. Other peripheral panels (Wi-Fi, BT) come later in M2.
+This is milestone M0 and M1, plus the battery, SD card, LED, audio, and
+Wi-Fi/Bluetooth dock from M2.
 
 ## Requirements
 
@@ -55,6 +55,8 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
   rates, microphone tone, field order, bad replies);
 - LED state reply parsing (`frames`, `pixels`, pixel colors, field order, bad
   replies);
+- radio emulator line parsing (Wi-Fi SoftAP security and SSID, field checks,
+  malformed lines);
 - SD card UART line parsing (`SD: mounted`, `SD: file`, `SD: no card`, card
   replacement, malformed lines);
 - Setup run file checklist (required files, default and selected `card.img`,
@@ -67,8 +69,17 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 - WSL process commands (pid tag, start script with the esp-emu check, stop
   script, arguments).
 
-`build.ps1` runs the tests and prints the number of checks. To run them by
-hand: `build/Release/es3c28p-gui-tests.exe`.
+`es3c28p-gui-smoke.exe` runs a smoke test of the real window against fake
+control and UART servers and a fake emulator process. It triggers Start, Stop,
+and Attach, then checks the status text, action states, server connections,
+control commands, and settings. It also checks layout save and restore, save
+timing when closing during a stop, invalid layout fallback, and restore with
+a dock state that lacks the Radio dock. It exits with a non-zero code on
+failure.
+
+`build.ps1` runs both test programs and prints the number of checks. To run
+them by hand: `build/Release/es3c28p-gui-tests.exe` and
+`build/Release/es3c28p-gui-smoke.exe`.
 
 ## Run
 
@@ -148,6 +159,13 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   `State: no frame` before that, the frame and pixel counts, and the color
   swatch and hex for the first pixel. Start, Attach, Stop, or a control
   disconnect resets it to `-`.
+- **Wi-Fi / Bluetooth dock**: shows the emulator Wi-Fi SoftAP details from
+  the Start output line `WiFi SoftAP: <security> for SSID '<ssid>'`:
+  `Wi-Fi: SoftAP`, the SSID, and the security text. It shows `Wi-Fi: -` until
+  that line arrives. Bluetooth shows `Bluetooth: not reported` because esp-emu
+  1.6.0 has no radio control command and does not report Bluetooth state.
+  Start, Attach, Stop, or a control disconnect clears the Wi-Fi details.
+  Attach cannot read the Start line, so the Wi-Fi details stay at `-`.
 - **SD card dock**: shows `Mounted: yes` or `Mounted: no`, the card size in
   MiB, and the root file names. It reads the firmware UART lines `SD:
   mounted <n> MiB`, `SD: file <name>`, `SD: no card (...)`, and `SD: could
@@ -249,7 +267,8 @@ window geometry, and dock layout are saved with `QSettings` (organization
 
 ## Not in M1
 
-- Wi-Fi and BT panels.
+- Wi-Fi and Bluetooth controls or live firmware radio state (esp-emu 1.6.0
+  exposes only the Wi-Fi SoftAP Start line and no Bluetooth state).
 - Live audio playback.
 - Microphone WAV file input (the audio dock can inject a test tone only).
 - Flashing the real board.
