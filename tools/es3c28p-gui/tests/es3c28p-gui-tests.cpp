@@ -215,6 +215,29 @@ void testBatteryStateParsing() {
     CHECK(parseBatteryState(QStringLiteral("ok  adc_mv=1850   battery_mv=3700"), &reading));
     CHECK(reading.adcMv == 1850);
     CHECK(reading.batteryMv == 3700);
+    CHECK(reading.ocvMv == 0 && reading.loadMa == 0 && reading.dropMv == 0);
+
+    reading = {};
+    CHECK(parseBatteryState(
+        QStringLiteral("ok battery_mv=3647 adc_mv=1824 ocv_mv=3700 load_ma=355 drop_mv=53"),
+        &reading));
+    CHECK(reading.batteryMv == 3647);
+    CHECK(reading.adcMv == 1824);
+    CHECK(reading.ocvMv == 3700);
+    CHECK(reading.loadMa == 355);
+    CHECK(reading.dropMv == 53);
+
+    reading = {};
+    CHECK(parseBatteryState(QStringLiteral("ok adc_mv=1850 battery_mv=3700 load_ma=0 drop_mv=0"),
+                            &reading));
+    CHECK(reading.loadMa == 0);
+    CHECK(reading.dropMv == 0);
+    CHECK(!parseBatteryState(QStringLiteral("ok adc_mv=1850 battery_mv=3700 load_ma=-1"),
+                             &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok adc_mv=1850 battery_mv=3700 drop_mv=abc"),
+                             &reading));
+    CHECK(!parseBatteryState(QStringLiteral("ok adc_mv=1850 battery_mv=3700 ocv_mv=0"),
+                             &reading));
 
     CHECK(!parseBatteryState(QStringLiteral("err no battery"), &reading));
     CHECK(!parseBatteryState(QStringLiteral("okay adc_mv=1850 battery_mv=3700"), &reading));

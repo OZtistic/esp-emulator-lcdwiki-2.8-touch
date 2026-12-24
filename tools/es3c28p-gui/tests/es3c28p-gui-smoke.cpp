@@ -18,6 +18,8 @@
 #include <QSet>
 #include <QSettings>
 #include <QSize>
+#include <QSlider>
+#include <QSpinBox>
 #include <QString>
 #include <QTextBlock>
 #include <QTextCharFormat>
@@ -190,7 +192,8 @@ private:
             return QByteArrayLiteral("ok");
         }
         if (command == QStringLiteral("part battery state")) {
-            return QByteArrayLiteral("ok adc_mv=1850 battery_mv=3700");
+            return QByteArrayLiteral(
+                "ok battery_mv=3647 adc_mv=1824 ocv_mv=3700 load_ma=355 drop_mv=53");
         }
         if (command == QStringLiteral("part led state")) {
             return QByteArrayLiteral("ok frames=0 pixels=0");
@@ -346,6 +349,15 @@ int main(int argc, char** argv) {
     QDockWidget* batteryDock = window.findChild<QDockWidget*>(QStringLiteral("BatteryDock"));
     QDockWidget* sdDock = window.findChild<QDockWidget*>(QStringLiteral("SdCardDock"));
     QDockWidget* ledDock = window.findChild<QDockWidget*>(QStringLiteral("LedDock"));
+    const auto batteryHasText = [batteryDock](const QString& text) {
+        const auto labels = batteryDock->findChildren<QLabel*>();
+        for (QLabel* label : labels) {
+            if (label->text() == text) {
+                return true;
+            }
+        }
+        return false;
+    };
     CHECK(focusAction != nullptr);
     CHECK(onTopAction != nullptr);
     CHECK(macroResetAction != nullptr);
@@ -448,6 +460,48 @@ int main(int argc, char** argv) {
         return startControl.hasCommand(
             QStringLiteral("part battery input set:voltage=3.60"));
     }));
+
+    // Battery dock: load readback, auto-moved voltage slider, load controls.
+    QSlider* batterySlider =
+        batteryDock->findChild<QSlider*>(QStringLiteral("BatteryVoltageSlider"));
+    QSpinBox* resistanceBox =
+        batteryDock->findChild<QSpinBox*>(QStringLiteral("BatteryResistanceBox"));
+    QPushButton* idleButton =
+        batteryDock->findChild<QPushButton*>(QStringLiteral("BatteryIdleButton"));
+    QPushButton* wifiButton =
+        batteryDock->findChild<QPushButton*>(QStringLiteral("BatteryWifiTxButton"));
+    CHECK(batterySlider != nullptr);
+    CHECK(resistanceBox != nullptr);
+    CHECK(idleButton != nullptr);
+    CHECK(wifiButton != nullptr);
+    CHECK(waitUntil([&] {
+        return batteryHasText(QStringLiteral("Battery: 3647 mV")) &&
+               batteryHasText(QStringLiteral("ADC: 1824 mV")) &&
+               batteryHasText(QStringLiteral("Drop: 53 mV")) &&
+               batteryHasText(QStringLiteral("Rest: 3.70 V (3700 mV)")) &&
+               batterySlider && batterySlider->value() == 3647;
+    }));
+    if (wifiButton) {
+        wifiButton->click();
+        CHECK(waitUntil([&] {
+            return startControl.hasCommand(
+                QStringLiteral("part battery input set:load-ma=355"));
+        }));
+    }
+    if (idleButton) {
+        idleButton->click();
+        CHECK(waitUntil([&] {
+            return startControl.hasCommand(
+                QStringLiteral("part battery input set:load-ma=40"));
+        }));
+    }
+    if (resistanceBox) {
+        resistanceBox->setValue(200);
+        CHECK(waitUntil([&] {
+            return startControl.hasCommand(
+                QStringLiteral("part battery input set:resistance-mohm=200"));
+        }));
+    }
 
     // UART log colour coding: STAGE: ready is bold green; errors are red.
     const auto checkLogBlock = [logEdit](const QString& text, const QColor& color, bool bold) {

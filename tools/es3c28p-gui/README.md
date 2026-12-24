@@ -162,14 +162,22 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 - **Mouse on the canvas**: left press sends
   `part touch input down:X,Y`, drag sends `move:X,Y`, and release sends
   `up`. Coordinates are the native 240 x 320 panel pixels.
-- **Battery dock**: the voltage slider covers 3.00 to 4.20 V (10 mV steps)
-  and sends `part battery input set:voltage=<volts>` 120 ms after the last
-  change. The app polls `part battery state` every 500 ms and shows live
-  battery and ADC mV. Recent samples shows up to 6 changed readings with
-  the time (battery / ADC mV); the newest is on top. The slider is disabled
-  until the control channel connects. Start and Attach set the slider back
-  to 3.70 V. Stop or a control disconnect clears the readback and samples
-  and disables the slider.
+- **Battery dock**: the voltage slider is the cell rest (open-circuit)
+  voltage, 3.00 to 4.20 V (10 mV steps). It sends `part battery input
+  set:voltage=<volts>` 120 ms after the last change. The **load** slider
+  covers 0 to 400 mA (5 mA steps) and sends `part battery input
+  set:load-ma=<mA>`. **Idle 40 mA** and **Wi-Fi TX 355 mA** set the load
+  slider to those values. **Internal resistance** (0 to 500 mΩ, default
+  150) sends `part battery input set:resistance-mohm=<mOhm>`. The app polls
+  `part battery state` every 500 ms and shows the terminal battery and ADC
+  mV, the drop in mV, and the rest voltage. Under load the voltage slider
+  moves to the loaded terminal voltage; it ignores auto-moves while you
+  drag it, and returns to the rest voltage when the load goes away.
+  Recent samples shows up to 6 changed readings with the time (battery /
+  ADC mV); the newest is on top. The controls are disabled until the
+  control channel connects. Start and Attach reset rest voltage to 3.70 V,
+  load to 0 mA, and resistance to 150 mΩ. Stop or a control disconnect
+  clears the readback and samples and disables the controls.
 - **Audio dock**: shows the ES8311 codec state from `part codec state`,
   which it polls every 500 ms. It shows `State: playing` or `State: silent`,
   the level in dBFS, the volume in dB, mute and amplifier state, the play and

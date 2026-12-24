@@ -291,6 +291,10 @@ void MainWindow::setupUi() {
     splitDockWidget(m_audioDock, m_radioDock, Qt::Vertical);
     connect(m_batteryDock, &BatteryDock::voltageRequested, this,
             &MainWindow::onBatteryVoltageRequested);
+    connect(m_batteryDock, &BatteryDock::loadRequested, this,
+            &MainWindow::onBatteryLoadRequested);
+    connect(m_batteryDock, &BatteryDock::resistanceRequested, this,
+            &MainWindow::onBatteryResistanceRequested);
 
     m_connLabel = new QLabel(tr("Stopped"), this);
     m_connLabel->setObjectName(QStringLiteral("ConnectionLabel"));
@@ -1179,7 +1183,7 @@ void MainWindow::onControlCommandReply(const QString& command, const QString& re
     if (command == QStringLiteral("part battery state")) {
         BatteryReading reading;
         if (m_batteryDock && parseBatteryState(reply, &reading)) {
-            m_batteryDock->setReadback(reading.adcMv, reading.batteryMv);
+            m_batteryDock->setReadback(reading);
         }
         return;
     }
@@ -1205,8 +1209,24 @@ void MainWindow::onBatteryVoltageRequested(int mv) {
     if (!m_controlConnected) {
         return;
     }
-    sendControl(QStringLiteral("part battery input set:voltage=") +
-                QString::number(mv / 1000.0, 'f', 2));
+    sendControl(Macros::batterySetCommand(mv));
+    requestBatteryState();
+}
+
+void MainWindow::onBatteryLoadRequested(int ma) {
+    if (!m_controlConnected) {
+        return;
+    }
+    sendControl(QStringLiteral("part battery input set:load-ma=") + QString::number(ma));
+    requestBatteryState();
+}
+
+void MainWindow::onBatteryResistanceRequested(int mohm) {
+    if (!m_controlConnected) {
+        return;
+    }
+    sendControl(QStringLiteral("part battery input set:resistance-mohm=") +
+                QString::number(mohm));
     requestBatteryState();
 }
 

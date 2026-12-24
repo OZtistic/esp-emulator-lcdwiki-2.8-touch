@@ -3,8 +3,10 @@
 //!
 //! The LCDWIKI 2.8inch IPS ESP32-S3 display (ES3C28P) senses its battery on
 //! GPIO9 (ADC1 channel 8) through two 200K resistors: the pad carries half the
-//! battery voltage. The part claims its ADC pad and holds that divided voltage
-//! there, and the firmware reads it with the stock `adc_oneshot` driver and
+//! battery voltage. The part claims its ADC pad and holds the loaded terminal
+//! voltage there. A load current drops the terminal voltage below the
+//! open-circuit voltage by load current times the cell internal resistance.
+//! The firmware reads the pad with the stock `adc_oneshot` driver and
 //! multiplies by two. README.md lists what it leaves out.
 
 use esp_part::prelude::*;
@@ -12,18 +14,29 @@ use esp_part::prelude::*;
 /// The part's own name for its output pin. The board wires it to GPIO9.
 const VOUT: &str = "V";
 
-/// A 1S Li-ion cell, in millivolts. The part starts at its nominal voltage.
+/// Cell voltage limits and start value, in millivolts.
 const MIN_MV: u32 = 3000;
 const MAX_MV: u32 = 4200;
 const DEFAULT_MV: u32 = 3700;
+/// Load current limit, in milliamps.
+const MAX_LOAD_MA: u32 = 400;
+/// Internal resistance start value and limit, in milliohms.
+const DEFAULT_RESISTANCE_MOHM: u32 = 150;
+const MAX_RESISTANCE_MOHM: u32 = 500;
+/// The terminal voltage never goes below this, in millivolts.
+const MIN_TERMINAL_MV: u32 = 2500;
 /// The board's divider: R14 and R15 are both 200K, so the pad sees half.
 const DIVIDER: u32 = 2;
 
 struct Battery {
     /// The chip pin the divider output is wired to, `None` if left unwired.
     pin: Option<u32>,
-    /// The battery voltage, in millivolts.
-    battery_mv: u32,
+    /// The open-circuit (rest) cell voltage, in millivolts.
+    ocv_mv: u32,
+    /// The load current, in milliamps.
+    load_ma: u32,
+    /// The cell internal resistance, in milliohms.
+    resistance_mohm: u32,
     /// The pad voltage last sent to the emulator.
     reported: Option<u32>,
 }
@@ -32,16 +45,28 @@ impl Default for Battery {
     fn default() -> Self {
         Self {
             pin: None,
-            battery_mv: DEFAULT_MV,
+            ocv_mv: DEFAULT_MV,
+            load_ma: 0,
+            resistance_mohm: DEFAULT_RESISTANCE_MOHM,
             reported: None,
         }
     }
 }
 
 impl Battery {
+    /// The voltage lost in the cell, in millivolts (mA times mOhm / 1000).
+    fn drop_mv(&self) -> u32 {
+        ((self.load_ma as u64 * self.resistance_mohm as u64) / 1000) as u32
+    }
+
+    /// The terminal voltage under load, in millivolts.
+    fn battery_mv(&self) -> u32 {
+        self.ocv_mv.saturating_sub(self.drop_mv()).max(MIN_TERMINAL_MV)
+    }
+
     /// What the divider puts on the ADC pad, in millivolts.
     fn adc_mv(&self) -> u32 {
-        (self.battery_mv + DIVIDER / 2) / DIVIDER
+        (self.battery_mv() + DIVIDER / 2) / DIVIDER
     }
 }
 
@@ -51,7 +76,9 @@ impl Device for Battery {
     /// Where the board wired the divider output. The cell starts at 3.7 V.
     fn configure(&mut self, config: &PartConfig) {
         self.pin = config.pins.get(VOUT).copied();
-        self.battery_mv = DEFAULT_MV;
+        self.ocv_mv = DEFAULT_MV;
+        self.load_ma = 0;
+        self.resistance_mohm = DEFAULT_RESISTANCE_MOHM;
     }
 
     /// The ADC pad the divider output is on.
@@ -59,7 +86,7 @@ impl Device for Battery {
         self.pin.map(analog).into_iter().collect()
     }
 
-    /// Hold the divided voltage on the pad whenever the cell voltage changes.
+    /// Hold the divided terminal voltage on the pad when it changes.
     fn poll(&mut self, now_ns: u64) -> Option<EmulatorMessage> {
         let pin = self.pin?;
         let mv = self.adc_mv();
@@ -70,15 +97,29 @@ impl Device for Battery {
         Some(hold(pin, mv, now_ns))
     }
 
-    /// `set:voltage=<volts>` sets the cell voltage, from 3.0 to 4.2 V.
+    /// `set:voltage=<volts>` sets the open-circuit cell voltage, from 3.0 to
+    /// 4.2 V. `set:load-ma=<mA>` sets the load current, 0 to 400 mA.
+    /// `set:resistance-mohm=<mOhm>` sets the internal resistance, 0 to
+    /// 500 mOhm.
     fn on_input(&mut self, name: &str) {
         if let Some(("voltage", value)) = set_value(name) {
-            self.battery_mv = (value * 1000.0).round().clamp(MIN_MV as f64, MAX_MV as f64) as u32;
+            self.ocv_mv = (value * 1000.0).round().clamp(MIN_MV as f64, MAX_MV as f64) as u32;
+        } else if let Some(("load-ma", value)) = set_value(name) {
+            self.load_ma = value.round().clamp(0.0, MAX_LOAD_MA as f64) as u32;
+        } else if let Some(("resistance-mohm", value)) = set_value(name) {
+            self.resistance_mohm = value.round().clamp(0.0, MAX_RESISTANCE_MOHM as f64) as u32;
         }
     }
 
     fn state(&self) -> Option<State> {
-        Some(State::new().set("battery_mv", self.battery_mv).set("adc_mv", self.adc_mv()))
+        Some(
+            State::new()
+                .set("battery_mv", self.battery_mv())
+                .set("adc_mv", self.adc_mv())
+                .set("ocv_mv", self.ocv_mv)
+                .set("load_ma", self.load_ma)
+                .set("drop_mv", self.drop_mv()),
+        )
     }
 }
 
@@ -111,6 +152,10 @@ mod tests {
         assert_eq!(b.claims(), vec![analog(9)]);
         assert_eq!(held(&mut b), Some((9, 1850)));
         assert_eq!(held(&mut b), None, "said once, then held");
+        let s = b.state().unwrap();
+        assert_eq!(s.get("load_ma"), Some("0"));
+        assert_eq!(s.get("drop_mv"), Some("0"));
+        assert_eq!(s.get("ocv_mv"), Some("3700"));
     }
 
     #[test]
@@ -132,6 +177,40 @@ mod tests {
         assert_eq!(b.state().unwrap().get("battery_mv"), Some("4200"));
         b.on_input("set:voltage=2.0");
         assert_eq!(b.state().unwrap().get("battery_mv"), Some("3000"));
+    }
+
+    #[test]
+    fn wifi_tx_load_drops_the_terminal_voltage_and_the_pad() {
+        let mut b = battery();
+        held(&mut b);
+        b.on_input("set:load-ma=355");
+        b.on_input("set:resistance-mohm=150");
+        let s = b.state().unwrap();
+        assert_eq!(s.get("ocv_mv"), Some("3700"));
+        assert_eq!(s.get("drop_mv"), Some("53"));
+        assert_eq!(s.get("battery_mv"), Some("3647"));
+        assert_eq!(s.get("adc_mv"), Some("1824"));
+        assert_eq!(held(&mut b), Some((9, 1824)));
+
+        // Removing the load brings the terminal voltage back to rest.
+        b.on_input("set:load-ma=0");
+        assert_eq!(held(&mut b), Some((9, 1850)));
+        assert_eq!(b.state().unwrap().get("battery_mv"), Some("3700"));
+    }
+
+    #[test]
+    fn load_and_resistance_are_clamped() {
+        let mut b = battery();
+        b.on_input("set:load-ma=9999");
+        b.on_input("set:resistance-mohm=9999");
+        let s = b.state().unwrap();
+        assert_eq!(s.get("load_ma"), Some("400"));
+        assert_eq!(s.get("battery_mv"), Some("3500"), "400 mA * 500 mOhm = 200 mV");
+        b.on_input("set:load-ma=-5");
+        b.on_input("set:resistance-mohm=-1");
+        let s = b.state().unwrap();
+        assert_eq!(s.get("load_ma"), Some("0"));
+        assert_eq!(s.get("battery_mv"), Some("3700"));
     }
 
     #[test]

@@ -101,8 +101,10 @@ One command a line to the control channel, one answer a line:
 | `part touch state` | `ok in_reset=false touched=false`; while touched: `ok in_reset=false touched=true x=120 y=160` |
 | `part touch input tap:120,160` | `ok`: a finger down and up at x=120, y=160 |
 | `part touch input down:120,160`, `move:120,160`, `up` | `ok`: a finger held, moved, lifted |
-| `part battery state` | `ok adc_mv=1850 battery_mv=3700` at the default 3.7 V |
-| `part battery input set:voltage=3.6` | `ok`: sets the cell to 3.6 V; state becomes `adc_mv=1800 battery_mv=3600` |
+| `part battery state` | `ok battery_mv=3700 adc_mv=1850 ocv_mv=3700 load_ma=0 drop_mv=0` at the default 3.7 V |
+| `part battery input set:voltage=3.6` | `ok`: sets the open-circuit cell voltage to 3.6 V; state becomes `battery_mv=3600 adc_mv=1800 ocv_mv=3600 load_ma=0 drop_mv=0` |
+| `part battery input set:load-ma=355` | `ok`: sets the load current (0 to 400 mA); the terminal voltage drops by load × internal resistance (with the default 150 mΩ: `drop_mv=53 battery_mv=3647 adc_mv=1824`) |
+| `part battery input set:resistance-mohm=150` | `ok`: sets the cell internal resistance (0 to 500 mΩ, default 150) |
 | `part clock` | `ok MS`: emulated time |
 
 The render header is four 16-bit little-endian values: first row, row count,

@@ -71,6 +71,8 @@ private slots:
     void onControlCommandReply(const QString& command, const QString& reply);
     void onFirstPaintTimed(double ms);
     void onBatteryVoltageRequested(int mv);
+    void onBatteryLoadRequested(int ma);
+    void onBatteryResistanceRequested(int mohm);
     void onAudioToneRequested(int hz);
     void onStateTimeout();
     void onFrameUpdate(const FrameUpdate& update);

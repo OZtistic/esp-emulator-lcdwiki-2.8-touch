@@ -2,23 +2,30 @@
 
 #include <QDockWidget>
 
+#include "BatteryState.hpp"
+
 class QLabel;
 class QListWidget;
+class QPushButton;
 class QSlider;
+class QSpinBox;
 class QTimer;
 
-// Battery virtual part controls: cell voltage slider, live readback, samples.
+// Battery virtual part controls: cell voltage, load current, internal
+// resistance, live readback, and samples.
 class BatteryDock : public QDockWidget {
     Q_OBJECT
 public:
     explicit BatteryDock(QWidget* parent = nullptr);
 
     void setConnected(bool connected);
-    void setReadback(int adcMv, int batteryMv);
+    void setReadback(const BatteryReading& reading);
     void reset();
 
 signals:
     void voltageRequested(int mv);
+    void loadRequested(int ma);
+    void resistanceRequested(int mohm);
 
 private slots:
     void onSliderChanged(int mv);
@@ -27,14 +34,29 @@ private:
     static constexpr int kMinMv = 3000;
     static constexpr int kMaxMv = 4200;
     static constexpr int kDefaultMv = 3700;
+    static constexpr int kMaxLoadMa = 400;
+    static constexpr int kIdleLoadMa = 40;
+    static constexpr int kWifiTxLoadMa = 355;
+    static constexpr int kMaxResistanceMohm = 500;
+    static constexpr int kDefaultResistanceMohm = 150;
     static constexpr int kMaxSamples = 6;
 
     QSlider* m_slider = nullptr;
+    QSlider* m_loadSlider = nullptr;
+    QSpinBox* m_resistanceBox = nullptr;
+    QPushButton* m_idleButton = nullptr;
+    QPushButton* m_wifiButton = nullptr;
     QLabel* m_setLabel = nullptr;
+    QLabel* m_loadLabel = nullptr;
     QLabel* m_batteryLabel = nullptr;
     QLabel* m_adcLabel = nullptr;
+    QLabel* m_dropLabel = nullptr;
     QListWidget* m_samples = nullptr;
     QTimer* m_sendTimer = nullptr;
+    QTimer* m_loadTimer = nullptr;
+    QTimer* m_resistanceTimer = nullptr;
+    int m_restMv = kDefaultMv;
     int m_lastBatteryMv = -1;
     int m_lastAdcMv = -1;
+    int m_lastDropMv = -1;
 };
