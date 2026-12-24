@@ -63,6 +63,8 @@ qt_add_executable(es3c28p-gui-tests
     src/FrameStore.hpp
     src/FrameStore.cpp
     src/RenderPoll.hpp
+    src/Settings.hpp
+    src/Settings.cpp
 )
 
 target_include_directories(es3c28p-gui-tests PRIVATE src)

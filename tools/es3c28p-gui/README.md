@@ -22,7 +22,7 @@ Wi-Fi/Bluetooth dock from M2.
 
 - WSL2 Debian with `esp-emu` v1.6.0. The default run folder is
   `/home/agent/esp-emu-run/es3c28p` and holds `board.json`, the five `.wasm`
-  parts, `lcdwiki_es3c28p_demo.bin`, and `card.img`.
+  parts, `lcdwiki_es3c28p_demo.bin`, `lcdwiki_es3c28p_demo.elf`, and `card.img`.
 
 ## Build
 
@@ -55,19 +55,22 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
   rates, microphone tone, field order, bad replies);
 - LED state reply parsing (`frames`, `pixels`, pixel colors, field order, bad
   replies);
-- radio emulator line parsing (Wi-Fi SoftAP security and SSID, field checks,
-  malformed lines);
+- radio emulator line parsing (Wi-Fi SoftAP security and SSID, BLE
+  interception and no-symbol lines, field checks, malformed lines);
 - SD card UART line parsing (`SD: mounted`, `SD: file`, `SD: no card`, card
   replacement, malformed lines);
-- Setup run file checklist (required files, default and selected `card.img`,
-  missing states) and the Start run folder check script and output parsing;
+- BLE controller settings (built-in, external TCP, external Linux adapter,
+  default host and port) and backend labels;
+- Setup run file checklist (required files including the firmware ELF, default
+  and selected `card.img`, missing states) and the Start run folder check
+  script and output parsing;
 - ping-priority flow over loopback with a fake control server: `part display
   input redraw` and the first render on connect, first ping after the first
   render reply, ping at an empty queue, deferred next render while the ping
   is in flight, queue drain with other commands, command reply routing, and
   the render poll resumes after the ping reply;
-- WSL process commands (pid tag, start script with the esp-emu check, stop
-  script, arguments).
+- WSL process commands (pid tag, start script with the esp-emu check, ELF,
+  BLE backend, stop script, arguments).
 
 `es3c28p-gui-smoke.exe` runs a smoke test of the real window against fake
 control and UART servers and a fake emulator process. It triggers Start, Stop,
@@ -86,8 +89,10 @@ them by hand: `build/Release/es3c28p-gui-tests.exe` and
 Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 
 - **Start**: launches `esp-emu` in WSL with
-  `--uart-tcp 127.0.0.1:5555 --control-tcp 127.0.0.1:5556`, then connects
-  the control and UART sockets. The start script first runs
+  `--uart-tcp 127.0.0.1:5555 --control-tcp 127.0.0.1:5556` and
+  `--elf lcdwiki_es3c28p_demo.elf`, then connects the control and UART
+  sockets. It adds `--ble-hci <backend>` only when Setup selects an external
+  BLE controller. The start script first runs
   `command -v esp-emu`; if it is missing, the script prints an error and
   exits with code 127, and the state becomes Failed. The Linux process is
   named `es3c28p-gui-<app pid>` (with `exec -a`) so Stop only kills the
@@ -103,16 +108,22 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   and two TCP ports. Use this when you started `esp-emu` yourself with
   `--uart-tcp` and `--control-tcp`. If this app has a local emulator running,
   Attach stops it in the background and then connects to the attached one.
-- **Setup...**: edits the WSL distro, run folder, and card image. **Browse...**
-  picks a `.img` file for the SD card; an empty Card image field uses
+- **Setup...**: edits the WSL distro, run folder, card image, and BLE
+  controller. **BLE controller** selects `Built-in virtual controller` (no
+  `--ble-hci`), `External controller (TCP)` (passes
+  `--ble-hci tcp:<host>:<port>`, default `127.0.0.1:9544`; start Bumble
+  (`tools/bumble_test.py`) before Start), or `External Linux
+  adapter` (passes `--ble-hci <adapter>`, default `hci0`). **Browse...** picks
+  a `.img` file for the SD card; an empty Card image field uses
   `examples/boards/lcdwiki_es3c28p/card.img` in the repo. The **Run file
-  sources** list shows each required run file and `card.img` as found or
-  missing before any copy. Hover a row to see its path. A missing selected
-  card image is an error; a missing repo default card image is optional.
+  sources** list shows each required run file (including
+  `lcdwiki_es3c28p_demo.elf`) and `card.img` as found or missing before any
+  copy. Hover a row to see its path. A missing selected card image is an
+  error; a missing repo default card image is optional.
   **Check esp-emu** runs `wsl.exe -d <distro> -- bash -lc "command -v
   esp-emu"` and shows the result. **Copy run files** copies `board.json`,
-  the firmware `.bin`, the five part `.wasm` files, and copies the selected
-  card image (or the repo default when present) to the run folder as
+  the firmware `.bin` and `.elf`, the five part `.wasm` files, and copies the
+  selected card image (or the repo default when present) to the run folder as
   `card.img`. It then checks that every copied file exists in the run folder.
   **Copy and check** does the copy and those file checks, then runs the
   `esp-emu` check, in one click. It walks up from the exe location until it
@@ -162,10 +173,12 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 - **Wi-Fi / Bluetooth dock**: shows the emulator Wi-Fi SoftAP details from
   the Start output line `WiFi SoftAP: <security> for SSID '<ssid>'`:
   `Wi-Fi: SoftAP`, the SSID, and the security text. It shows `Wi-Fi: -` until
-  that line arrives. Bluetooth shows `Bluetooth: not reported` because esp-emu
-  1.6.0 has no radio control command and does not report Bluetooth state.
-  Start, Attach, Stop, or a control disconnect clears the Wi-Fi details.
-  Attach cannot read the Start line, so the Wi-Fi details stay at `-`.
+  that line arrives. For BLE it shows the selected backend from Setup and
+  `BLE state: ELF passed` at Start. If the emulator prints a BLE log line,
+  the state changes to `N functions intercepted` or `No BLE symbols in
+  firmware`. Start, Attach, Stop, or an emulator exit clears the radio details
+  to `-`. A control disconnect keeps the radio details. Attach cannot read the
+  Start line, so the radio details stay at `-`.
 - **SD card dock**: shows `Mounted: yes` or `Mounted: no`, the card size in
   MiB, and the root file names. It reads the firmware UART lines `SD:
   mounted <n> MiB`, `SD: file <name>`, `SD: no card (...)`, and `SD: could
@@ -261,14 +274,16 @@ at a time; the app holds that client while connected.
 
 ## Settings
 
-Host, UART port, control port, WSL distro, run folder, card image path,
-window geometry, and dock layout are saved with `QSettings` (organization
+Host, UART port, control port, WSL distro, run folder, card image path, BLE
+controller settings (mode, TCP host and port, adapter), window geometry, and
+dock layout are saved with `QSettings` (organization
 `OZtistic`, app `es3c28p-gui`). Only the attach dialog edits the ports now.
 
 ## Not in M1
 
-- Wi-Fi and Bluetooth controls or live firmware radio state (esp-emu 1.6.0
-  exposes only the Wi-Fi SoftAP Start line and no Bluetooth state).
+- Wi-Fi controls or live Bluetooth link state (esp-emu 1.6.0 logs the
+  SoftAP configuration and BLE interception lines, not association or
+  connection state).
 - Live audio playback.
 - Microphone WAV file input (the audio dock can inject a test tone only).
 - Flashing the real board.

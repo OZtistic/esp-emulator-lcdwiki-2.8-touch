@@ -1,5 +1,15 @@
 #include "EmuProcessCommand.hpp"
 
+namespace {
+
+QString shellQuote(const QString& text) {
+    QString escaped = text;
+    escaped.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QLatin1Char('\'') + escaped + QLatin1Char('\'');
+}
+
+} // namespace
+
 namespace EmuProcessCommand {
 
 QString tagForPid(qint64 pid) {
@@ -7,18 +17,23 @@ QString tagForPid(qint64 pid) {
 }
 
 QString startScript(const QString& tag, const QString& runFolder, quint16 uartPort,
-                    quint16 controlPort) {
+                    quint16 controlPort, const QString& bleHciBackend) {
+    QString bleArgument;
+    if (!bleHciBackend.trimmed().isEmpty()) {
+        bleArgument = QStringLiteral(" --ble-hci ") + shellQuote(bleHciBackend.trimmed());
+    }
     return QStringLiteral(
                "command -v esp-emu >/dev/null 2>&1 || "
                "{ echo 'esp-emu not found in WSL; use Setup to check it' >&2; exit 127; }; "
                "cd '%1' && exec -a %2 esp-emu --chip esp32s3 "
-               "--firmware lcdwiki_es3c28p_demo.bin --psram-size 8M "
-               "--cosim-board board.json --uart-tcp 127.0.0.1:%3 "
-               "--control-tcp 127.0.0.1:%4")
+               "--firmware lcdwiki_es3c28p_demo.bin --elf lcdwiki_es3c28p_demo.elf "
+               "--psram-size 8M --cosim-board board.json "
+               "--uart-tcp 127.0.0.1:%3 --control-tcp 127.0.0.1:%4%5")
         .arg(runFolder)
         .arg(tag)
         .arg(uartPort)
-        .arg(controlPort);
+        .arg(controlPort)
+        .arg(bleArgument);
 }
 
 QString stopScript(const QString& tag) {

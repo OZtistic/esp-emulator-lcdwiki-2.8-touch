@@ -22,13 +22,15 @@ RadioDock::RadioDock(QWidget* parent) : QDockWidget(tr("Wi-Fi / Bluetooth"), par
     layout->addWidget(m_ssidLabel);
     layout->addWidget(m_securityLabel);
 
-    QLabel* bluetoothLabel = new QLabel(tr("Bluetooth: not reported"), panel);
-    layout->addWidget(bluetoothLabel);
+    m_bleBackendLabel = new QLabel(panel);
+    m_bleBackendLabel->setWordWrap(true);
+    m_bleStateLabel = new QLabel(panel);
+    m_bleStateLabel->setWordWrap(true);
+    layout->addWidget(m_bleBackendLabel);
+    layout->addWidget(m_bleStateLabel);
 
     QLabel* note = new QLabel(
-        tr("Wi-Fi SoftAP details come from Start output only. "
-           "The emulator does not report Bluetooth state."),
-        panel);
+        tr("Wi-Fi comes from Start output. BLE uses the firmware ELF."), panel);
     note->setWordWrap(true);
     layout->addWidget(note);
     layout->addStretch(1);
@@ -38,11 +40,20 @@ RadioDock::RadioDock(QWidget* parent) : QDockWidget(tr("Wi-Fi / Bluetooth"), par
 
 void RadioDock::reset() {
     m_state = {};
+    m_bleBackend.clear();
+    refresh();
+}
+
+void RadioDock::setBleLaunchState(const QString& backend, const QString& state) {
+    m_bleBackend = backend;
+    m_state.bleState = state;
     refresh();
 }
 
 void RadioDock::applyEmulatorLine(const QString& line) {
-    if (applyRadioLine(line, &m_state)) {
+    const bool wifiChanged = applyRadioLine(line, &m_state);
+    const bool bleChanged = applyBleLine(line, &m_state);
+    if (wifiChanged || bleChanged) {
         refresh();
     }
 }
@@ -52,9 +63,14 @@ void RadioDock::refresh() {
         m_wifiStateLabel->setText(tr("Wi-Fi: -"));
         m_ssidLabel->setText(tr("SSID: -"));
         m_securityLabel->setText(tr("Security: -"));
-        return;
+    } else {
+        m_wifiStateLabel->setText(tr("Wi-Fi: SoftAP"));
+        m_ssidLabel->setText(tr("SSID: %1").arg(m_state.wifiSsid));
+        m_securityLabel->setText(tr("Security: %1").arg(m_state.wifiSecurity));
     }
-    m_wifiStateLabel->setText(tr("Wi-Fi: SoftAP"));
-    m_ssidLabel->setText(tr("SSID: %1").arg(m_state.wifiSsid));
-    m_securityLabel->setText(tr("Security: %1").arg(m_state.wifiSecurity));
+
+    const QString backend = m_bleBackend.isEmpty() ? tr("-") : m_bleBackend;
+    const QString bleState = m_state.bleState.isEmpty() ? tr("-") : m_state.bleState;
+    m_bleBackendLabel->setText(tr("BLE backend: %1").arg(backend));
+    m_bleStateLabel->setText(tr("BLE state: %1").arg(bleState));
 }

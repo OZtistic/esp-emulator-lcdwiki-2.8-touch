@@ -476,10 +476,11 @@ void MainWindow::clearRunState() {
 void MainWindow::startEmulator() {
     m_attachedMode = false;
     clearRunState();
+    m_radioDock->setBleLaunchState(m_settings.bleBackendLabel(), tr("ELF passed"));
     setState(SessionState::Starting);
     m_startTimer->start(15000);
     m_process->start(m_settings.wslDistro, m_settings.runFolder, m_settings.uartPort,
-                     m_settings.controlPort);
+                     m_settings.controlPort, m_settings.bleHciBackend());
     connectClients(QStringLiteral("127.0.0.1"), m_settings.uartPort, m_settings.controlPort);
 }
 
@@ -565,6 +566,7 @@ void MainWindow::cancelRunFolderCheck() {
 
 void MainWindow::onStopClicked() {
     resetRunLabels();
+    m_radioDock->reset();
     if (m_startCheckProcess) {
         cancelRunFolderCheck();
         setState(SessionState::Stopped);
@@ -632,12 +634,39 @@ void MainWindow::attachToHost(const QString& host, quint16 uartPort, quint16 con
 void MainWindow::onSetupClicked() {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Emulator setup"));
-    dialog.resize(660, 560);
+    dialog.resize(660, 650);
     QFormLayout* layout = new QFormLayout(&dialog);
     QLineEdit* distroEdit = new QLineEdit(m_settings.wslDistro, &dialog);
     QLineEdit* folderEdit = new QLineEdit(m_settings.runFolder, &dialog);
     QLineEdit* cardEdit = new QLineEdit(m_settings.cardImage, &dialog);
     cardEdit->setPlaceholderText(tr("Default: repo card.img"));
+    QComboBox* bleCombo = new QComboBox(&dialog);
+    bleCombo->addItem(tr("Built-in virtual controller"), int(BleController::Builtin));
+    bleCombo->addItem(tr("External controller (TCP)"), int(BleController::ExternalTcp));
+    bleCombo->addItem(tr("External Linux adapter"), int(BleController::ExternalAdapter));
+    const int bleIndex = bleCombo->findData(int(m_settings.bleController));
+    bleCombo->setCurrentIndex(bleIndex >= 0 ? bleIndex : 0);
+    QLineEdit* bleHostEdit = new QLineEdit(m_settings.bleHost, &dialog);
+    bleHostEdit->setPlaceholderText(QStringLiteral("127.0.0.1"));
+    QSpinBox* blePortSpin = new QSpinBox(&dialog);
+    blePortSpin->setRange(1, 65535);
+    blePortSpin->setValue(m_settings.blePort == 0 ? 9544 : m_settings.blePort);
+    QLineEdit* bleAdapterEdit = new QLineEdit(m_settings.bleAdapter, &dialog);
+    bleAdapterEdit->setPlaceholderText(QStringLiteral("hci0"));
+    QWidget* bleTcpRow = new QWidget(&dialog);
+    QHBoxLayout* bleTcpLayout = new QHBoxLayout(bleTcpRow);
+    bleTcpLayout->setContentsMargins(0, 0, 0, 0);
+    bleTcpLayout->addWidget(bleHostEdit, 1);
+    bleTcpLayout->addWidget(new QLabel(QStringLiteral(":"), bleTcpRow));
+    bleTcpLayout->addWidget(blePortSpin);
+    const auto updateBleFields = [&]() {
+        const int mode = bleCombo->currentData().toInt();
+        bleTcpRow->setEnabled(mode == int(BleController::ExternalTcp));
+        bleAdapterEdit->setEnabled(mode == int(BleController::ExternalAdapter));
+    };
+    connect(bleCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog,
+            [&](int) { updateBleFields(); });
+    updateBleFields();
     QPushButton* cardBrowse = new QPushButton(tr("Browse..."), &dialog);
     cardBrowse->setAutoDefault(false);
     QWidget* cardRow = new QWidget(&dialog);
@@ -648,6 +677,9 @@ void MainWindow::onSetupClicked() {
     layout->addRow(tr("WSL distro"), distroEdit);
     layout->addRow(tr("Run folder"), folderEdit);
     layout->addRow(tr("Card image"), cardRow);
+    layout->addRow(tr("BLE controller"), bleCombo);
+    layout->addRow(tr("BLE TCP host:port"), bleTcpRow);
+    layout->addRow(tr("BLE adapter"), bleAdapterEdit);
 
     QListWidget* fileList = new QListWidget(&dialog);
     fileList->setSelectionMode(QAbstractItemView::NoSelection);
@@ -834,6 +866,16 @@ void MainWindow::onSetupClicked() {
         m_settings.runFolder = runFolder;
     }
     m_settings.cardImage = cardEdit->text().trimmed();
+    m_settings.bleController = static_cast<BleController>(bleCombo->currentData().toInt());
+    m_settings.bleHost = bleHostEdit->text().trimmed();
+    if (m_settings.bleHost.isEmpty()) {
+        m_settings.bleHost = QStringLiteral("127.0.0.1");
+    }
+    m_settings.blePort = quint16(blePortSpin->value());
+    m_settings.bleAdapter = bleAdapterEdit->text().trimmed();
+    if (m_settings.bleAdapter.isEmpty()) {
+        m_settings.bleAdapter = QStringLiteral("hci0");
+    }
     m_settings.save();
 }
 
@@ -965,7 +1007,6 @@ void MainWindow::onControlConnected(bool connected) {
         m_ledDock->reset();
     }
     m_audioDock->setConnected(false);
-    m_radioDock->reset();
     m_pingLabel->setText(tr("Ping: -"));
     appendLogLine(tr("[gui] control disconnected"), true);
     if (m_state == SessionState::Connected) {
@@ -1153,6 +1194,7 @@ void MainWindow::onUartLine(const QString& line) {
 
 void MainWindow::onEmuRunning(bool running) {
     if (!running) {
+        m_radioDock->reset();
         if (!m_attachedMode) {
             disconnectClients();
         }

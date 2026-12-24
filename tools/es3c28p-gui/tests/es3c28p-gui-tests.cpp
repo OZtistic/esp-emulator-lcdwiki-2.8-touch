@@ -26,6 +26,7 @@
 #include "RenderPoll.hpp"
 #include "RunFiles.hpp"
 #include "SdCardState.hpp"
+#include "Settings.hpp"
 
 namespace {
 
@@ -335,6 +336,29 @@ void testRadioStateParsing() {
     CHECK(state.wifiSoftAp);
     CHECK(state.wifiSsid == QStringLiteral("lab ap"));
     CHECK(state.wifiSecurity == QStringLiteral("WPA2-PSK"));
+
+    CHECK(state.bleState.isEmpty());
+    CHECK(applyBleLine(QStringLiteral(
+        "[INFO  periph::radio::ble_hci] BLE: 7 functions intercepted "
+        "(ESP32/C3/S3 controller, VHCI)"), &state));
+    CHECK(state.bleState == QStringLiteral("7 functions intercepted"));
+    CHECK(applyBleLine(QStringLiteral("BLE: 3 functions intercepted (VHCI)"), &state));
+    CHECK(state.bleState == QStringLiteral("3 functions intercepted"));
+    CHECK(applyBleLine(QStringLiteral(
+        "[INFO  periph::radio::ble_hci] BLE: no VHCI symbols found "
+        "(firmware may not use Bluetooth)"), &state));
+    CHECK(state.bleState == QStringLiteral("No BLE symbols in firmware"));
+    CHECK(!applyBleLine(QStringLiteral(
+        "[WARN  periph::radio::ble_hci] BLE: no read_mac_wrapper in the ELF; "
+        "Read_BD_ADDR returns zeros"), &state));
+    CHECK(!applyBleLine(QStringLiteral(
+        "[INFO  periph::radio::ble_hci] BLE: intercepting 'esp_bt_controller_init' "
+        "at 0x42029D38"), &state));
+    CHECK(!applyBleLine(QStringLiteral("BLE: forwarding intercept: cmd"), &state));
+    CHECK(!applyBleLine(QStringLiteral("BLE:"), &state));
+    CHECK(!applyBleLine(QStringLiteral("STAGE: ready"), &state));
+    CHECK(state.bleState == QStringLiteral("No BLE symbols in firmware"));
+    CHECK(state.wifiSsid == QStringLiteral("lab ap"));
 }
 
 void testSdCardStateParsing() {
@@ -411,18 +435,20 @@ void testSetupRunFiles() {
     }
 
     QList<SetupFile> files = setupRunFiles(temp.path(), QString());
-    CHECK(files.size() == 8);
+    CHECK(files.size() == 9);
     CHECK(files.value(0).name == QStringLiteral("board.json"));
     CHECK(files.value(1).name == QStringLiteral("lcdwiki_es3c28p_demo.bin"));
-    CHECK(files.value(2).name == QStringLiteral("ili9341.wasm"));
-    CHECK(files.value(3).name == QStringLiteral("ft6336g.wasm"));
-    CHECK(files.value(4).name == QStringLiteral("es8311.wasm"));
-    CHECK(files.value(5).name == QStringLiteral("ws2812.wasm"));
-    CHECK(files.value(6).name == QStringLiteral("battery.wasm"));
-    CHECK(files.value(7).name == QStringLiteral("card.img"));
-    CHECK(files.value(7).isCard);
-    CHECK(!files.value(7).required);
-    CHECK(files.value(7).path.contains(QStringLiteral("lcdwiki_es3c28p")));
+    CHECK(files.value(2).name == QStringLiteral("lcdwiki_es3c28p_demo.elf"));
+    CHECK(files.value(2).path.endsWith(QStringLiteral("build/lcdwiki_es3c28p_demo.elf")));
+    CHECK(files.value(3).name == QStringLiteral("ili9341.wasm"));
+    CHECK(files.value(4).name == QStringLiteral("ft6336g.wasm"));
+    CHECK(files.value(5).name == QStringLiteral("es8311.wasm"));
+    CHECK(files.value(6).name == QStringLiteral("ws2812.wasm"));
+    CHECK(files.value(7).name == QStringLiteral("battery.wasm"));
+    CHECK(files.value(8).name == QStringLiteral("card.img"));
+    CHECK(files.value(8).isCard);
+    CHECK(!files.value(8).required);
+    CHECK(files.value(8).path.contains(QStringLiteral("lcdwiki_es3c28p")));
     for (const SetupFile& file : files) {
         CHECK(!file.exists);
     }
@@ -437,35 +463,58 @@ void testSetupRunFiles() {
         file.close();
         return true;
     };
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         CHECK(createFile(files.value(i).path));
     }
     files = setupRunFiles(temp.path(), QString());
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         CHECK(files.value(i).exists);
         CHECK(files.value(i).required);
     }
-    CHECK(!files.value(7).exists);
+    CHECK(!files.value(8).exists);
 
-    CHECK(createFile(files.value(7).path));
+    CHECK(createFile(files.value(8).path));
     files = setupRunFiles(temp.path(), QString());
-    CHECK(files.value(7).exists);
-    CHECK(!files.value(7).required);
+    CHECK(files.value(8).exists);
+    CHECK(!files.value(8).required);
 
     const QString customCard = temp.filePath(QStringLiteral("custom.img"));
     CHECK(createFile(customCard));
     files = setupRunFiles(temp.path(), customCard);
-    CHECK(files.size() == 8);
-    CHECK(files.value(7).path == customCard);
-    CHECK(files.value(7).exists);
-    CHECK(files.value(7).required);
-    CHECK(files.value(7).isCard);
+    CHECK(files.size() == 9);
+    CHECK(files.value(8).path == customCard);
+    CHECK(files.value(8).exists);
+    CHECK(files.value(8).required);
+    CHECK(files.value(8).isCard);
 
     const QString missingCard = temp.filePath(QStringLiteral("missing.img"));
     files = setupRunFiles(temp.path(), missingCard);
-    CHECK(files.value(7).path == missingCard);
-    CHECK(!files.value(7).exists);
-    CHECK(files.value(7).required);
+    CHECK(files.value(8).path == missingCard);
+    CHECK(!files.value(8).exists);
+    CHECK(files.value(8).required);
+}
+
+void testBleSettings() {
+    Settings settings;
+    CHECK(settings.bleHciBackend().isEmpty());
+    CHECK(settings.bleBackendLabel() == QStringLiteral("Built-in virtual controller"));
+
+    settings.bleController = BleController::ExternalTcp;
+    settings.bleHost = QStringLiteral("192.168.1.20");
+    settings.blePort = 9600;
+    CHECK(settings.bleHciBackend() == QStringLiteral("tcp:192.168.1.20:9600"));
+    CHECK(settings.bleBackendLabel() ==
+          QStringLiteral("External controller (tcp:192.168.1.20:9600)"));
+    settings.bleHost = QStringLiteral("  ");
+    settings.blePort = 0;
+    CHECK(settings.bleHciBackend() == QStringLiteral("tcp:127.0.0.1:9544"));
+
+    settings.bleController = BleController::ExternalAdapter;
+    settings.bleAdapter = QStringLiteral("hci1");
+    CHECK(settings.bleHciBackend() == QStringLiteral("hci1"));
+    CHECK(settings.bleBackendLabel() == QStringLiteral("External adapter (hci1)"));
+    settings.bleAdapter = QString();
+    CHECK(settings.bleHciBackend() == QStringLiteral("hci0"));
 }
 
 void testRunFolderCheck() {
@@ -625,8 +674,23 @@ void testProcessCommands() {
                        "{ echo 'esp-emu not found in WSL; use Setup to check it' >&2; exit 127; }; "
                        "cd '/home/agent/esp-emu-run/es3c28p' && exec -a es3c28p-gui-4242 "
                        "esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin "
-                       "--psram-size 8M --cosim-board board.json "
-                       "--uart-tcp 127.0.0.1:5555 --control-tcp 127.0.0.1:5556"));
+                       "--elf lcdwiki_es3c28p_demo.elf --psram-size 8M "
+                       "--cosim-board board.json --uart-tcp 127.0.0.1:5555 "
+                       "--control-tcp 127.0.0.1:5556"));
+
+    const QString externalStart = EmuProcessCommand::startScript(
+        tag, QStringLiteral("/home/agent/esp-emu-run/es3c28p"), 5555, 5556,
+        QStringLiteral("tcp:127.0.0.1:9544"));
+    CHECK(externalStart.contains(
+        QStringLiteral("--elf lcdwiki_es3c28p_demo.elf --psram-size 8M")));
+    CHECK(externalStart.endsWith(
+        QStringLiteral("--control-tcp 127.0.0.1:5556 --ble-hci 'tcp:127.0.0.1:9544'")));
+
+    const QString adapterStart = EmuProcessCommand::startScript(
+        tag, QStringLiteral("/home/agent/esp-emu-run/es3c28p"), 5555, 5556,
+        QStringLiteral("hci0"));
+    CHECK(adapterStart.endsWith(
+        QStringLiteral("--control-tcp 127.0.0.1:5556 --ble-hci 'hci0'")));
 
     const QString stop = EmuProcessCommand::stopScript(tag);
     CHECK(stop == QStringLiteral(
@@ -655,6 +719,7 @@ int main(int argc, char** argv) {
     testRadioStateParsing();
     testSdCardStateParsing();
     testSetupRunFiles();
+    testBleSettings();
     testRunFolderCheck();
     testPingPriority();
     testProcessCommands();

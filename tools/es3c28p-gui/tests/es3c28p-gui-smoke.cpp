@@ -70,14 +70,16 @@ public:
     QString lastRunFolder;
     quint16 lastUartPort = 0;
     quint16 lastControlPort = 0;
+    QString lastBleHciBackend;
 
     void start(const QString& distro, const QString& runFolder, quint16 uartPort,
-               quint16 controlPort) override {
+               quint16 controlPort, const QString& bleHciBackend) override {
         ++startCount;
         lastDistro = distro;
         lastRunFolder = runFolder;
         lastUartPort = uartPort;
         lastControlPort = controlPort;
+        lastBleHciBackend = bleHciBackend;
         m_running = true;
         emit runningChanged(true);
         emit outputLine(QStringLiteral(
@@ -312,6 +314,7 @@ int main(int argc, char** argv) {
     CHECK(fakeProcess->lastRunFolder == QStringLiteral("/smoke/run"));
     CHECK(fakeProcess->lastUartPort == startUart.port());
     CHECK(fakeProcess->lastControlPort == startControl.port());
+    CHECK(fakeProcess->lastBleHciBackend.isEmpty());
     CHECK(waitUntil([&] {
         return startControl.connections >= 1 && startUart.connections >= 1 &&
                startControl.hasCommand(QStringLiteral("part display input redraw")) &&
@@ -325,11 +328,20 @@ int main(int argc, char** argv) {
                radioHasText(QStringLiteral("SSID: myssid")) &&
                radioHasText(
                    QStringLiteral("Security: WPA2/WPA3 transition enabled (PWE Both)")) &&
-               radioHasText(QStringLiteral("Bluetooth: not reported")) &&
+               radioHasText(QStringLiteral("BLE backend: Built-in virtual controller")) &&
+               radioHasText(QStringLiteral("BLE state: ELF passed")) &&
                connectionLabel->text() == QStringLiteral("Connected (WSL)");
     }));
     CHECK(!startAction->isEnabled());
     CHECK(stopAction->isEnabled());
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onEmuOutput", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral(
+                       "[INFO  periph::radio::ble_hci] BLE: 8 functions intercepted "
+                       "(ESP32/C3/S3 controller, VHCI)"))));
+    CHECK(waitUntil([&] {
+        return radioHasText(QStringLiteral("BLE state: 8 functions intercepted"));
+    }));
     CHECK(QMetaObject::invokeMethod(&window, "onFrameTiming", Qt::DirectConnection,
                                     Q_ARG(double, 5.0), Q_ARG(double, 1.0),
                                     Q_ARG(int, 0), Q_ARG(int, 47)));
@@ -346,6 +358,8 @@ int main(int argc, char** argv) {
                radioHasText(QStringLiteral("Wi-Fi: -")) &&
                radioHasText(QStringLiteral("SSID: -")) &&
                radioHasText(QStringLiteral("Security: -")) &&
+               radioHasText(QStringLiteral("BLE backend: -")) &&
+               radioHasText(QStringLiteral("BLE state: -")) &&
                startAction->isEnabled() && !stopAction->isEnabled() &&
                startControl.disconnects >= 1 && startUart.disconnects >= 1;
     }));

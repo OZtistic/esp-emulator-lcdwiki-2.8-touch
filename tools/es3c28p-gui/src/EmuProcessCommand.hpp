@@ -10,7 +10,7 @@ namespace EmuProcessCommand {
 QString tagForPid(qint64 pid);
 
 QString startScript(const QString& tag, const QString& runFolder, quint16 uartPort,
-                    quint16 controlPort);
+                    quint16 controlPort, const QString& bleHciBackend = QString());
 
 QString stopScript(const QString& tag);
 

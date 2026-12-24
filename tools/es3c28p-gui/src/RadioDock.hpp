@@ -6,20 +6,24 @@
 
 class QLabel;
 
-// Wi-Fi SoftAP details from the emulator Start output and Bluetooth status.
+// Wi-Fi SoftAP details and BLE backend and state.
 class RadioDock : public QDockWidget {
     Q_OBJECT
 public:
     explicit RadioDock(QWidget* parent = nullptr);
 
     void reset();
+    void setBleLaunchState(const QString& backend, const QString& state);
     void applyEmulatorLine(const QString& line);
 
 private:
     void refresh();
 
     RadioState m_state;
+    QString m_bleBackend;
     QLabel* m_wifiStateLabel = nullptr;
     QLabel* m_ssidLabel = nullptr;
     QLabel* m_securityLabel = nullptr;
+    QLabel* m_bleBackendLabel = nullptr;
+    QLabel* m_bleStateLabel = nullptr;
 };

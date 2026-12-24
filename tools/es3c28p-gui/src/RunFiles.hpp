@@ -36,6 +36,8 @@ inline QList<SetupFile> setupRunFiles(const QString& repoRoot, const QString& se
         QStringLiteral("board.json"));
     add(QStringLiteral("firmware/lcdwiki_es3c28p_demo/lcdwiki_es3c28p_demo.bin"),
         QStringLiteral("lcdwiki_es3c28p_demo.bin"));
+    add(QStringLiteral("firmware/lcdwiki_es3c28p_demo/build/lcdwiki_es3c28p_demo.elf"),
+        QStringLiteral("lcdwiki_es3c28p_demo.elf"));
     const QStringList parts = {QStringLiteral("ili9341"), QStringLiteral("ft6336g"),
                                QStringLiteral("es8311"), QStringLiteral("ws2812"),
                                QStringLiteral("battery")};
