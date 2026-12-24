@@ -14,10 +14,7 @@ if (-not (Test-Path 'sdkconfig')) {
 }
 idf.py "-DCOREMARK_ITERATIONS=$Iterations" build
 if ($LASTEXITCODE -ne 0) { exit 1 }
-if (-not (Test-Path 'build\coremark_es3c28p.bin')) { exit 1 }
-if (-not (Test-Path 'build\coremark_es3c28p.elf')) { exit 1 }
 idf.py merge-bin -o merged_flash.bin
 if ($LASTEXITCODE -ne 0) { exit 1 }
-if (-not (Test-Path 'build\merged_flash.bin')) { exit 1 }
 Copy-Item 'build\merged_flash.bin' 'coremark_es3c28p.bin' -Force
 Get-Item 'coremark_es3c28p.bin', 'build\coremark_es3c28p.elf' | Select-Object Name, Length

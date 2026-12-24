@@ -28,9 +28,6 @@ set_target_properties(${COMPONENT_LIB} PROPERTIES COMPILER_OPT "${compile_option
 # Generate core_portme.h file, expanding "COMPILER_OPT" and "COMPILER_VER" generator expressions
 target_include_directories(${COMPONENT_LIB} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/core_portme.h INPUT ${CMAKE_CURRENT_SOURCE_DIR}/port/core_portme.h.in TARGET ${COMPONENT_LIB})
-if(NOT DEFINED COREMARK_ITERATIONS)
-    set(COREMARK_ITERATIONS 0)
-endif()
 
 # 0 lets CoreMark pick an iteration count for a 10-100 s run.
 # Rename main() so the firmware can call it from app_main().

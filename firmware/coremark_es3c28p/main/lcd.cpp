@@ -179,6 +179,8 @@ int text_width(const char* text, int scale)
     return (len * 6 - 1) * scale;
 }
 
+namespace {
+
 void draw_text(int x, int y, const char* text, uint16_t colour, int scale)
 {
     if (scale < 1) scale = 1;
@@ -198,6 +200,8 @@ void draw_text(int x, int y, const char* text, uint16_t colour, int scale)
         x += 6 * scale;
     }
 }
+
+}  // namespace
 
 void draw_text_centered(int y, const char* text, uint16_t colour, int scale)
 {

@@ -23,6 +23,13 @@ uint32_t now_ms()
     return static_cast<uint32_t>(esp_timer_get_time() / 1000);
 }
 
+[[noreturn]] void halt()
+{
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
 void flush_display()
 {
     if (lcd::flush() != ESP_OK) {
@@ -113,7 +120,7 @@ extern "C" void app_main(void)
     const esp_err_t err = lcd::init();
     if (err != ESP_OK) {
         std::printf("ERROR: lcd init failed: %d\n", static_cast<int>(err));
-        for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+        halt();
     }
     ui::draw_boot();
     flush_display();
@@ -123,15 +130,11 @@ extern "C" void app_main(void)
         xTaskCreatePinnedToCore(ui_task, "coremark_ui", 6144, nullptr, 2, nullptr, 1);
     if (ok != pdPASS) {
         std::printf("ERROR: ui task failed\n");
-        for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+        halt();
     }
 
     std::printf("COREMARK: start\n");
-    std::printf("Running coremark...\n");
     coremark_main();
     std::printf("COREMARK: benchmark done\n");
-
-    for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
+    halt();
 }

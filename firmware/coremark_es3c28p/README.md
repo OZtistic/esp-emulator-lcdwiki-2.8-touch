@@ -22,7 +22,6 @@ UART lines added by this firmware:
 STAGE: boot
 STAGE: display ready
 COREMARK: start
-Running coremark...
 COREMARK: calibrating
 COREMARK: calibrating iter=<done>/<total> elapsed_ms=<ms>
 COREMARK: running iterations=<N>
@@ -36,13 +35,13 @@ COREMARK: display done
 
 `components/coremark/` is copied from `test_apps/coremark/components/coremark`
 (Espressif idf-extra-components port, Apache-2.0), trimmed to the files the
-port uses (unused platform ports, Makefile, checksum file, and HTML docs are
-removed; the licenses and CoreMark README stay). These changes are made for
-the display demo:
+build uses. Unused platform ports, Makefile, checksum file, HTML docs, the
+upstream README, and the duplicate license copy are removed. The CoreMark
+license stays in `LICENSE`. These changes are made for the display demo:
 
 - `CMakeLists.txt`: `ITERATIONS` comes from the `COREMARK_ITERATIONS` CMake
-  cache value (default `0`, automatic iterations), and `main` is renamed to
-  `coremark_main`.
+  cache value (`0` by default, automatic iterations), and `main` is renamed
+  to `coremark_main`.
 - `coremark/core_main.c`: two weak hooks, `coremark_iteration_hook` (called
   after each timed iteration) and `coremark_result_hook` (called after the
   final report), connect the benchmark to the UI task. The benchmark
