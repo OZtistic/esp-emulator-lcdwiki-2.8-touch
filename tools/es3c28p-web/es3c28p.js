@@ -130,6 +130,7 @@ const ctx = canvas.getContext("2d");
 const [W, H] = [canvas.width, canvas.height];
 ctx.fillRect(0, 0, W, H);
 let frames = 0;
+let landscape = false;
 
 /** What the panel handed out: first row, row count, width, height as 16-bit words, then rows of RGBA. */
 function draw(bytes) {
@@ -142,8 +143,26 @@ function draw(bytes) {
   if (frames === 1) $("save-png").disabled = false;
 }
 
+$("rotate").onclick = () => {
+  landscape = !landscape;
+  $("device").classList.toggle("landscape", landscape);
+  $("rotate").classList.toggle("on", landscape);
+  $("rotate").setAttribute("aria-pressed", String(landscape));
+};
+
 $("save-png").onclick = () => {
-  canvas.toBlob((blob) => {
+  // Save the screen as shown: 240 x 320 portrait, or 320 x 240 landscape.
+  let out = canvas;
+  if (landscape) {
+    out = document.createElement("canvas");
+    out.width = H;
+    out.height = W;
+    const c = out.getContext("2d");
+    c.translate(0, W);
+    c.rotate(-Math.PI / 2);
+    c.drawImage(canvas, 0, 0);
+  }
+  out.toBlob((blob) => {
     if (blob) download(blob, `es3c28p-screen-${stamp()}.png`);
   }, "image/png");
 };
@@ -515,8 +534,12 @@ $("start").onclick = async () => {
 
     const at = (ev) => {
       const r = canvas.getBoundingClientRect();
-      const x = Math.round(((ev.clientX - r.left) / r.width) * W);
-      const y = Math.round(((ev.clientY - r.top) / r.height) * H);
+      const u = (ev.clientX - r.left) / r.width;
+      const v = (ev.clientY - r.top) / r.height;
+      // Landscape turns the picture 90 degrees anticlockwise: display x is
+      // the portrait y, and display y is the portrait x from the right edge.
+      const x = Math.floor((landscape ? 1 - v : u) * W);
+      const y = Math.floor((landscape ? u : v) * H);
       return `${Math.max(0, Math.min(W - 1, x))},${Math.max(0, Math.min(H - 1, y))}`;
     };
     let down = false;

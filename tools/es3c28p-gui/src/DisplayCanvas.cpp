@@ -24,7 +24,7 @@ void DisplayCanvas::applyFrame(const FrameUpdate& frame) {
     const bool sameSize = m_store.hasFrame() &&
                           m_store.image().size() == QSize(frame.width, frame.height);
     m_store.apply(frame);
-    if (sameSize) {
+    if (sameSize && !m_landscape) {
         update(rowRect(frame.firstRow, frame.rowCount, frame.height));
     } else {
         update();
@@ -45,12 +45,39 @@ void DisplayCanvas::setZoom(Zoom zoom) {
     update();
 }
 
+void DisplayCanvas::setLandscape(bool on) {
+    if (m_landscape == on) {
+        return;
+    }
+    endTouch();
+    m_landscape = on;
+    setMinimumSize(m_landscape ? QSize(320, 240) : QSize(240, 320));
+    update();
+}
+
 bool DisplayCanvas::saveScreenshot(const QString& path) const {
-    return m_store.savePng(path);
+    const QImage& image = m_store.image();
+    if (!m_landscape) {
+        return m_store.savePng(path);
+    }
+    // Save the screen as shown: rotated 90 degrees anticlockwise to 320 x 240.
+    QImage out(image.height(), image.width(), image.format());
+    out.fill(Qt::black);
+    QPainter painter(&out);
+    painter.translate(0.0, double(out.height()));
+    painter.rotate(-90.0);
+    painter.drawImage(0, 0, image);
+    painter.end();
+    return out.save(path, "PNG");
+}
+
+QSize DisplayCanvas::displaySize() const {
+    const QSize size = m_store.image().size();
+    return m_landscape ? size.transposed() : size;
 }
 
 QRectF DisplayCanvas::panelRect() const {
-    const QSize size = m_store.image().size();
+    const QSize size = displaySize();
     if (size.isEmpty()) {
         return {};
     }
@@ -96,8 +123,15 @@ bool DisplayCanvas::mapToPanel(const QPointF& pos, int* x, int* y, bool* inside)
     const QImage& image = m_store.image();
     const double u = (pos.x() - rect.left()) / rect.width();
     const double v = (pos.y() - rect.top()) / rect.height();
-    *x = std::clamp(int(u * image.width()), 0, image.width() - 1);
-    *y = std::clamp(int(v * image.height()), 0, image.height() - 1);
+    if (m_landscape) {
+        // The picture is turned 90 degrees anticlockwise: display x runs down
+        // the portrait rows, and display y runs back from the right edge.
+        *x = std::clamp(int((1.0 - v) * image.width()), 0, image.width() - 1);
+        *y = std::clamp(int(u * image.height()), 0, image.height() - 1);
+    } else {
+        *x = std::clamp(int(u * image.width()), 0, image.width() - 1);
+        *y = std::clamp(int(v * image.height()), 0, image.height() - 1);
+    }
     if (inside) {
         *inside = rect.contains(pos);
     }
@@ -115,7 +149,17 @@ void DisplayCanvas::paintEvent(QPaintEvent* event) {
         const QRectF panel = panelRect();
         if (!panel.isEmpty()) {
             painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-            painter.drawImage(panel, m_store.image());
+            const QImage& image = m_store.image();
+            const double scale = panel.width() / double(displaySize().width());
+            painter.save();
+            painter.translate(panel.center());
+            if (m_landscape) {
+                painter.rotate(-90.0);
+            }
+            const double w = image.width() * scale;
+            const double h = image.height() * scale;
+            painter.drawImage(QRectF(-w / 2.0, -h / 2.0, w, h), image);
+            painter.restore();
 
             QPen border(QColor(75, 75, 82));
             border.setWidth(1);

@@ -61,11 +61,14 @@ input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }
 #device { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 #body { padding: 13px; border-radius: 6px; background: linear-gradient(155deg, #ffffff, #e4e5e1 75%);
         border: 1px solid #c9cbc5; box-shadow: 0 24px 60px #000a, inset 0 1px 0 #fff, inset 0 -2px 4px #0000001f; }
-#glass { width: 240px; height: 320px; border-radius: 8px; overflow: hidden; background: #000;
-         box-shadow: 0 0 0 2px #08080b; }
+#glass { width: 240px; height: 320px; display: flex; align-items: center; justify-content: center;
+         border-radius: 8px; overflow: hidden; background: #000; box-shadow: 0 0 0 2px #08080b; }
 #screen { display: block; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none;
           cursor: pointer; }
-#under { display: flex; gap: 8px; align-items: center; }
+/* Landscape mode: the picture is turned 90 degrees anticlockwise and fills 320 x 240. */
+#device.landscape #glass { width: 320px; height: 240px; }
+#device.landscape #screen { width: 240px; height: 320px; transform: rotate(-90deg); }
+#under { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }
 #hint { color: var(--muted); font-size: 12px; text-align: center; max-width: 500px; min-height: 1.45em; }
 
 /* --- console --------------------------------------------------------------- */

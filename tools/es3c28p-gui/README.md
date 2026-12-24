@@ -147,7 +147,13 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   `en high` (let it boot).
 - **Screenshot**: saves the current panel image as a PNG.
 - **Zoom**: Fit, 1x (240 x 320), or 2x (480 x 640). Scaling uses nearest
-  neighbour, so pixels stay sharp.
+  neighbour, so pixels stay sharp. In landscape the sizes are 320 x 240
+  and 640 x 480.
+- **Landscape**: the button under the screen toggles the view between
+  portrait (240 x 320) and landscape (320 x 240). From portrait it turns the
+  picture 90 degrees anticlockwise. Click it again to return to portrait.
+  Zoom Fit/1x/2x, mouse touch coordinates, and **Screenshot** use the shown
+  orientation; a landscape screenshot is a 320 x 240 PNG.
 - **Layout**: presets `Device only` (no docks), `Demo` (UART log and battery
   dock), and `All` (all docks). Dock positions stay as they are. A floating
   dock that a preset shows docks back into the main window. Selecting a

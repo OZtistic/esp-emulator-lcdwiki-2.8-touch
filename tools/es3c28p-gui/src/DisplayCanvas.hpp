@@ -24,6 +24,8 @@ public:
     void resetFrame();
     void setZoom(Zoom zoom);
     Zoom zoom() const { return m_zoom; }
+    void setLandscape(bool on);
+    bool landscape() const { return m_landscape; }
     const QImage& image() const { return m_store.image(); }
     bool hasFrame() const { return m_store.hasFrame(); }
     bool saveScreenshot(const QString& path) const;
@@ -44,6 +46,7 @@ protected:
     void hideEvent(QHideEvent* event) override;
 
 private:
+    QSize displaySize() const;
     QRectF panelRect() const;
     QRect rowRect(int firstRow, int rowCount, int height) const;
     bool mapToPanel(const QPointF& pos, int* x, int* y, bool* inside) const;
@@ -52,6 +55,7 @@ private:
 
     FrameStore m_store;
     Zoom m_zoom = Zoom::Fit;
+    bool m_landscape = false;
     bool m_touching = false;
     int m_lastSentX = -1;
     int m_lastSentY = -1;

@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QMainWindow>
 #include <QMetaType>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSet>
@@ -32,6 +33,7 @@
 
 #include <cstdio>
 
+#include "DisplayCanvas.hpp"
 #include "EmuProcess.hpp"
 #include "FrameStore.hpp"
 #include "LayoutPreset.hpp"
@@ -350,6 +352,8 @@ int main(int argc, char** argv) {
     QDockWidget* batteryDock = window.findChild<QDockWidget*>(QStringLiteral("BatteryDock"));
     QDockWidget* sdDock = window.findChild<QDockWidget*>(QStringLiteral("SdCardDock"));
     QDockWidget* ledDock = window.findChild<QDockWidget*>(QStringLiteral("LedDock"));
+    QPushButton* landscapeButton =
+        window.findChild<QPushButton*>(QStringLiteral("LandscapeButton"));
     const auto batteryHasText = [batteryDock](const QString& text) {
         const auto labels = batteryDock->findChildren<QLabel*>();
         for (QLabel* label : labels) {
@@ -371,10 +375,20 @@ int main(int argc, char** argv) {
     CHECK(batteryDock != nullptr);
     CHECK(sdDock != nullptr);
     CHECK(ledDock != nullptr);
+    CHECK(landscapeButton != nullptr);
     if (!focusAction || !onTopAction || !macroResetAction || !macroTapAction ||
         !macroBatteryAction || !layoutBox || !logEdit || !saveLogButton || !uartLogDock ||
-        !batteryDock || !sdDock || !ledDock) {
+        !batteryDock || !sdDock || !ledDock || !landscapeButton) {
         return 1;
+    }
+    CHECK(landscapeButton->isCheckable() && !landscapeButton->isChecked());
+    DisplayCanvas* canvas = window.findChild<DisplayCanvas*>();
+    CHECK(canvas != nullptr);
+    if (canvas) {
+        landscapeButton->click();
+        CHECK(canvas->landscape() && landscapeButton->isChecked());
+        landscapeButton->click();
+        CHECK(!canvas->landscape() && !landscapeButton->isChecked());
     }
 
     CHECK(startAction->isEnabled());
@@ -642,7 +656,7 @@ int main(int argc, char** argv) {
     {
         FakeEmuProcess* fallbackProcess = new FakeEmuProcess();
         MainWindow fallback(fallbackProcess);
-        CHECK(fallback.size() == QSize(940, 800));
+        CHECK(fallback.size() == QSize(1020, 800));
         QDockWidget* audio = fallback.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
         QDockWidget* battery =
             fallback.findChild<QDockWidget*>(QStringLiteral("BatteryDock"));
@@ -746,6 +760,58 @@ int main(int argc, char** argv) {
             CHECK(oldStateWindow.dockWidgetArea(radio) == Qt::LeftDockWidgetArea);
         }
         closeHidden(&oldStateWindow);
+    }
+
+    // Landscape canvas: the picture turns 90 degrees anticlockwise, touch
+    // maps back to the portrait panel, and the screenshot is 320 x 240.
+    {
+        QTemporaryDir shots;
+        CHECK(shots.isValid());
+        DisplayCanvas canvasWidget;
+        FrameUpdate frame;
+        frame.width = 240;
+        frame.height = 320;
+        frame.firstRow = 0;
+        frame.rowCount = 320;
+        frame.rgba.assign(240 * 320 * 4, '\0');
+        const auto setPixel = [&frame](int x, int y, int r, int g, int b) {
+            char* p = frame.rgba.data() + (y * 240 + x) * 4;
+            p[0] = char(r);
+            p[1] = char(g);
+            p[2] = char(b);
+            p[3] = '\xff';
+        };
+        setPixel(0, 0, 255, 0, 0);        // portrait top-left
+        setPixel(239, 0, 0, 255, 0);      // portrait top-right
+        setPixel(239, 319, 0, 0, 255);    // portrait bottom-right
+        canvasWidget.applyFrame(frame);
+        canvasWidget.setLandscape(true);
+        canvasWidget.resize(320, 240);
+        int touchX = -1;
+        int touchY = -1;
+        QObject::connect(&canvasWidget, &DisplayCanvas::touchDown,
+                         [&](int x, int y) {
+                             touchX = x;
+                             touchY = y;
+                         });
+        const QPointF corner(0.5, 0.5);
+        QMouseEvent press(QEvent::MouseButtonPress, corner, corner, Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&canvasWidget, &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, corner, corner, Qt::LeftButton,
+                            Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&canvasWidget, &release);
+        // Display top-left is the portrait top-right corner.
+        CHECK(touchX == 239 && touchY == 0);
+        const QString path = shots.filePath(QStringLiteral("landscape.png"));
+        CHECK(canvasWidget.saveScreenshot(path));
+        const QImage shot(path);
+        CHECK(shot.size() == QSize(320, 240));
+        if (shot.size() == QSize(320, 240)) {
+            CHECK(shot.pixelColor(0, 0).green() == 255);
+            CHECK(shot.pixelColor(0, 239).red() == 255);
+            CHECK(shot.pixelColor(319, 0).blue() == 255);
+        }
     }
 
     if (g_failures != 0) {

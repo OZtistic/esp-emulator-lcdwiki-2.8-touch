@@ -181,7 +181,26 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::setupUi() {
     setWindowTitle(tr("ES3C28P Emulator"));
     m_canvas = new DisplayCanvas(this);
-    setCentralWidget(m_canvas);
+    QWidget* screenStage = new QWidget(this);
+    QVBoxLayout* screenLayout = new QVBoxLayout(screenStage);
+    screenLayout->setContentsMargins(0, 0, 0, 0);
+    screenLayout->setSpacing(0);
+    screenLayout->addWidget(m_canvas, 1);
+    QHBoxLayout* screenBar = new QHBoxLayout();
+    screenBar->setContentsMargins(0, 6, 0, 8);
+    screenBar->addStretch(1);
+    QPushButton* landscapeButton = new QPushButton(tr("Landscape"), screenStage);
+    landscapeButton->setObjectName(QStringLiteral("LandscapeButton"));
+    landscapeButton->setCheckable(true);
+    landscapeButton->setAutoDefault(false);
+    landscapeButton->setFocusPolicy(Qt::NoFocus);
+    landscapeButton->setToolTip(
+        tr("Rotate the screen 90 degrees anticlockwise (portrait to landscape). Click again for portrait."));
+    screenBar->addWidget(landscapeButton);
+    screenBar->addStretch(1);
+    screenLayout->addLayout(screenBar);
+    setCentralWidget(screenStage);
+    connect(landscapeButton, &QPushButton::toggled, m_canvas, &DisplayCanvas::setLandscape);
 
     QToolBar* toolbar = addToolBar(tr("Main"));
     toolbar->setObjectName(QStringLiteral("MainToolBar"));
@@ -344,7 +363,8 @@ void MainWindow::setupUi() {
     connect(m_canvas, &DisplayCanvas::touchUp, this, &MainWindow::onTouchUp);
     connect(m_canvas, &DisplayCanvas::hoverPosition, this, &MainWindow::onHoverPosition);
 
-    resize(940, 800);
+    // Wide enough for the full toolbar; narrower windows show the overflow chevron.
+    resize(1020, 800);
     resizeDocks({m_logDock}, {200}, Qt::Vertical);
     m_log->setFocusPolicy(Qt::ClickFocus);
 }

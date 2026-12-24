@@ -19,7 +19,11 @@ parts:
   buttons, the **Tap center** and **Battery 3.6 V** quick actions, a status
   pill, and a screen pill in frames per second.
 - Stage: the board in the middle, with the 240 x 320 LCD in a white body.
-  Click or drag on the LCD to touch. Part cards sit around the board:
+  Click or drag on the LCD to touch. Under the LCD is the panel pill and a
+  **Landscape** button: it turns the picture 90 degrees anticlockwise into a
+  320 x 240 landscape body, and a second click turns it back to portrait.
+  Touch and **Save PNG** follow the shown orientation. Part cards sit around
+  the board:
   Speaker, LED, and Battery on the left; Display, Touch, and Storage on the
   right. Lines join each card to the board.
   - Speaker: **Listen** button, level meter, codec note, microphone
@@ -99,12 +103,15 @@ and the correct MIME type for `.wasm` files.
    `SD: mounted <n> MiB` and `SD: file <name>`; the note shows
    `Mounted: yes`. **Save image** downloads the card image.
 10. Click **Save PNG**. The browser downloads a 240 x 320 PNG of the
-    screen.
+    screen (320 x 240 in landscape).
 11. Console: **Pause log** holds new lines; **Resume log** shows them.
     **Wrap** turns line wrap on and off. **Clear** empties the log.
     **Save...** downloads the UART log as `es3c28p-uart-<time>.log`.
 12. Press and drag on the LCD. The marker appears, the log shows `TOUCH:`
     lines, and the Touch wire lights up.
+13. Click **Landscape**. The picture turns 90 degrees anticlockwise and the
+    white body becomes 320 x 240. Tap the top-left corner: the panel reports
+    x=239 y=0. Click **Landscape** again to return to portrait.
 
 Without a picked card image, the firmware prints `SD: no card (...)` and
 continues. The page does not bundle or make a card image.
