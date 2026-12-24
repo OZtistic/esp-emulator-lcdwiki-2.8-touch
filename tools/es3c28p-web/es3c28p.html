@@ -1,78 +1,63 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ES3C28P Emulator</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%23e8e8e8'/%3E%3Crect x='4' y='4' width='8' height='8' rx='1.5' fill='none' stroke='%23141414' stroke-width='1.6'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="es3c28p.css">
-</head>
-<body>
-  <header>
-    <div class="brand">
-      <div class="mark" aria-hidden="true">
-        <svg viewBox="0 0 16 16" fill="none" stroke="#141414" stroke-width="1.6" stroke-linecap="round">
-          <rect x="4" y="4" width="8" height="8" rx="1.5"/>
-          <path d="M6 1.5v2M10 1.5v2M6 12.5v2M10 12.5v2M1.5 6h2M1.5 10h2M12.5 6h2M12.5 10h2"/>
-        </svg>
-      </div>
-      <h1>ES3C28P Emulator <span>ESP32-S3</span></h1>
-    </div>
-    <div class="transport">
-      <button id="start" class="btn primary" type="button"><svg viewBox="0 0 10 10"><path d="M1 0l8 5-8 5z"/></svg>Start</button>
-    </div>
-    <div class="status">
-      <span class="pill" id="status-pill" data-state="idle"><i class="dot"></i><span id="status-stage">Not started</span></span>
-      <div class="readouts">
-        <span class="readout">Parts <b id="status-parts">0/5</b></span>
-        <span class="readout">Frame <b id="status-frame">-</b></span>
-        <span class="readout">Pointer <b id="status-touch">-</b></span>
-      </div>
-    </div>
-  </header>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP-ES3C28P — esp-emu</title>
+<link rel="stylesheet" href="es3c28p.css">
 
-  <div class="main-area">
-    <aside class="left-panel">
-      <div class="panel-section">
-        <h3>Parts <span class="tag">5 parts</span></h3>
-        <ul id="part-list">
-          <li><span>Display</span><span id="part-display" class="part-state">-</span></li>
-          <li><span>Touch</span><span id="part-touch" class="part-state">-</span></li>
-          <li><span>Codec</span><span id="part-codec" class="part-state">-</span></li>
-          <li><span>LED</span><span id="part-led" class="part-state">-</span></li>
-          <li><span>Battery</span><span id="part-battery" class="part-state">-</span></li>
-        </ul>
-      </div>
-    </aside>
+<header>
+  <div class="brand">ESP-<span>ES3C28P</span></div>
+  <div class="tag">ESP32-S3 firmware, unchanged, running in this tab</div>
+  <button class="btn" id="start" title="Start the firmware and the five parts">Start</button>
+  <span class="pill"><i class="dot" id="status-dot"></i><b id="status">idle</b></span>
+  <span class="pill">screen <b id="fps">–</b></span>
+</header>
 
-    <section class="screen-panel">
-      <div class="panel-toolbar">
-        <h2>LCD</h2>
-        <span class="hint">240 × 320 · Click or drag on the screen to touch</span>
-      </div>
-      <div class="screen-wrap">
-        <canvas id="lcd" width="240" height="320" aria-label="LCD screen"></canvas>
-      </div>
+<main id="stage">
+  <svg id="wires"></svg>
+
+  <div class="col" id="left">
+    <section class="card" data-wire="codec">
+      <h2>Speaker <small>ES8311 · I2S · 0x18</small></h2>
+      <p class="note" id="codec-note">Waiting for Start.</p>
     </section>
 
-    <aside class="side-panel">
-      <section class="terminal-panel">
-        <div class="term-toolbar">
-          <h2>UART log</h2>
-          <span class="spacer"></span>
-          <span class="count" id="uart-count">0 B</span>
-          <button id="clear-btn" class="btn small" type="button">Clear</button>
-        </div>
-        <pre id="uart-log" class="uart-log" aria-live="polite"></pre>
-      </section>
-    </aside>
+    <section class="card" data-wire="led">
+      <h2>LED <small>WS2812 · GPIO 42</small></h2>
+      <p class="note" id="led-note">Waiting for Start.</p>
+    </section>
+
+    <section class="card" data-wire="battery">
+      <h2>Battery <small>ADC · GPIO 9</small></h2>
+      <p class="note" id="battery-note">Waiting for Start.</p>
+    </section>
   </div>
 
-  <footer>
-    <span>ES3C28P Emulator | LCDWiki ES3C28P browser app for esp-emulator</span>
-    <span>Runs entirely in this tab · <a href="https://github.com/OZtistic/esp-emulator-lcdwiki-2.8-touch" target="_blank" rel="noopener" title="github.com/OZtistic/esp-emulator-lcdwiki-2.8-touch">Source on GitHub</a></span>
-  </footer>
+  <div id="device">
+    <div id="body"><div id="glass"><canvas id="screen" width="240" height="320"></canvas></div></div>
+    <div id="under">
+      <span class="pill">panel <b>240 × 320</b></span>
+    </div>
+    <div id="hint">Click or drag on the screen to touch.</div>
+  </div>
 
-  <script type="module" src="es3c28p.js"></script>
-</body>
+  <div class="col" id="right">
+    <section class="card" data-wire="display">
+      <h2>Display <small>ILI9341 · SPI</small></h2>
+      <p class="note" id="display-note">Waiting for Start.</p>
+    </section>
+
+    <section class="card" data-wire="touch">
+      <h2>Touch <small>FT6336G · I2C</small></h2>
+      <p class="note" id="touch-note">Waiting for Start.</p>
+    </section>
+  </div>
+</main>
+
+<details id="console" open>
+  <summary>Console <span id="last-line"></span></summary>
+  <div id="log"></div>
+</details>
+
+<script type="module" src="es3c28p.js"></script>
 </html>

@@ -10,18 +10,20 @@ pinned emulator release runtime.
 
 ## Layout and look
 
-The page follows the layout of the esp-emulator browser page, in a black,
-white, and grey palette with no accent colour:
+The page copies the layout of the supplier's board page
+(`mosaico/index.html` in the esp-emu v1.6.0 release), with the same look and
+parts:
 
-- Header: brand mark and title, **Start** button, status pill, and readouts
-  for the part count, the frame count, and the last pointer coordinate.
-- Left panel: the five parts and their state.
-- Centre panel: the 240 x 320 LCD canvas. Click or drag on it to touch.
-- Right panel: the UART log, with the byte count and a **Clear** button.
-- Footer: a short note and a link to this repo.
+- Top bar: `ESP-ES3C28P` brand, a tag line, the **Start** button, a status
+  pill, and a screen pill in frames per second.
+- Stage: the board in the middle, with the 240 x 320 LCD in a white body.
+  Click or drag on the LCD to touch. Part cards sit around the board:
+  Speaker, LED, and Battery on the left; Display and Touch on the right.
+  Lines join each card to the board.
+- Console at the bottom: the UART log, with the last line in the header.
 
-At narrow widths, below 860 px, the panels stack in one column. The header
-readouts wrap as a group.
+At narrow widths, below 1230 px, the board goes on top and the cards sit
+under it in two columns.
 
 ## Stage the assets
 
@@ -55,28 +57,27 @@ and the correct MIME type for `.wasm` files.
 
 ## Manual check list for M0
 
-1. Click **Start**. The pill goes from `Loading...` to `STAGE: ready`, and
-   the Parts panel reaches `5/5` with all rows at `ready`.
-2. The UART log shows `STAGE: boot`, then `STAGE: display ready`,
+1. Click **Start**. The status pill goes from `idle` to `loading` and then
+   `running` with a green dot. Each card note goes from `Waiting for Start.`
+   to `Ready.`.
+2. The console shows `board: display, touch, codec, led, battery attached`,
+   then the firmware lines `STAGE: boot`, `STAGE: display ready`,
    `STAGE: touch ready`, `STAGE: audio ready`, `STAGE: led ready`,
    `STAGE: led set`, `STAGE: tone done`, `STAGE: sd ready` or `SD: no card`,
    `STAGE: battery ready`, and `STAGE: ready`.
-3. The canvas shows the eight colour bars and the white border.
-4. Press and drag on the canvas. A marker appears on the screen, the log
-   shows `TOUCH: x=.. y=..` lines, and the Pointer readout shows the last
-   coordinate. Release the pointer to see `TOUCH: released`.
-5. The Frame readout counts up as frames arrive.
-6. Click **Clear**. The log becomes empty and the byte count shows `0 B`.
-   New log lines keep arriving after the click, and the byte count counts
-   them from zero.
+3. The LCD shows the eight colour bars and the white border.
+4. Press and drag on the LCD. A marker appears on the screen, the log
+   shows `TOUCH: x=.. y=..` lines, and the Touch wire lights up. Release the
+   pointer to see `TOUCH: released`.
+5. The screen pill shows frames per second, for example `20 fps`.
 
 Without a picked card image, the firmware prints `SD: no card (...)` and
 continues. The page does not bundle or make a card image.
 
 ## M0 scope
 
-M0 has the LCD canvas, touch input, UART log with Clear, the status pill
-and readouts, the Parts panel, and the five parts. The other M1 controls
+M0 has the LCD canvas, touch input, the UART log, the status pill, the
+screen pill, and the five parts. The other M1 controls
 (battery, LED, audio Listen, SD card picker, Save PNG, more log controls,
 and quick actions) are not in this version yet.
 
