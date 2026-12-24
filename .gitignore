@@ -5,3 +5,4 @@ firmware/*/sdkconfig
 firmware/*/sdkconfig.old
 firmware/*/*.bin
 examples/boards/lcdwiki_es3c28p/card.img
+tools/es3c28p-web/www/
