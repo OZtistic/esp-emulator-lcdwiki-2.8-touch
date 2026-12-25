@@ -18,6 +18,10 @@ public:
     void setBoard(QWidget* board);
     void addWire(const QString& name, QWidget* card, bool left);
     void pulse(const QString& name, int ms = 260);
+    // Hold a wire active until cleared, for live part state.
+    void setActive(const QString& name, bool active);
+    bool isActive(const QString& name) const;
+    bool isAnimating() const { return m_timer.isActive(); }
     int wireCount() const { return int(m_wires.size()); }
 
 protected:
@@ -36,10 +40,13 @@ private:
         int ms = 0;
     };
 
+    void updateTimer();
+
     QWidget* m_stage = nullptr;
     QWidget* m_board = nullptr;
     QList<Wire> m_wires;
     QSet<QScrollBar*> m_scrollBars;
     QHash<QString, Pulse> m_pulses;
+    QSet<QString> m_active;
     QTimer m_timer;
 };

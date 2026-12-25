@@ -846,6 +846,7 @@ void MainWindow::clearRunState() {
     if (m_batteryDock) {
         m_batteryDock->reset();
     }
+    clearBatteryWire(false);
     if (m_ledDock) {
         m_ledDock->reset();
     }
@@ -869,6 +870,13 @@ void MainWindow::clearRunState() {
     m_paintLogged = false;
     m_awaitingReplyAfterStall = false;
     m_frameCount = 0;
+}
+
+void MainWindow::clearBatteryWire(bool suppressReadback) {
+    m_batteryWireSuppressed = suppressReadback;
+    if (m_wires) {
+        m_wires->setActive(QStringLiteral("battery"), false);
+    }
 }
 
 void MainWindow::startEmulator() {
@@ -1503,6 +1511,7 @@ void MainWindow::showRunFilesMessage(const QString& message) {
 void MainWindow::onResetClicked() {
     sendControl(QStringLiteral("reset"));
     appendLogLine(tr("[gui] reset"), true);
+    clearBatteryWire(true);
     if (m_wires) {
         m_wires->pulse(QStringLiteral("display"));
     }
@@ -1511,11 +1520,14 @@ void MainWindow::onResetClicked() {
 void MainWindow::onEnLowClicked() {
     sendControl(QStringLiteral("en low"));
     appendLogLine(tr("[gui] en low"), true);
+    clearBatteryWire(true);
 }
 
 void MainWindow::onEnHighClicked() {
     sendControl(QStringLiteral("en high"));
     appendLogLine(tr("[gui] en high"), true);
+    m_batteryWireSuppressed = false;
+    requestBatteryState();
 }
 
 void MainWindow::onScreenshotClicked() {
@@ -1591,6 +1603,7 @@ void MainWindow::onControlConnected(bool connected) {
             m_displayCard->setSummary(tr("%1×%2 · no frame").arg(m_frameWidth).arg(m_frameHeight));
         }
         m_pollTimer->start();
+        m_batteryWireSuppressed = false;
         requestBatteryState();
         requestLedState();
         requestAudioState();
@@ -1613,6 +1626,7 @@ void MainWindow::onControlConnected(bool connected) {
     }
     m_pollTimer->stop();
     m_batteryDock->setConnected(false);
+    clearBatteryWire(false);
     if (m_ledDock) {
         m_ledDock->reset();
     }
@@ -1656,9 +1670,15 @@ void MainWindow::onControlReply() {
 
 void MainWindow::onControlCommandReply(const QString& command, const QString& reply) {
     if (command == QStringLiteral("part battery state")) {
+        if (!m_controlConnected) {
+            return;
+        }
         BatteryReading reading;
         if (m_batteryDock && parseBatteryState(reply, &reading)) {
             m_batteryDock->setReadback(reading);
+            if (m_wires && !m_batteryWireSuppressed) {
+                m_wires->setActive(QStringLiteral("battery"), true);
+            }
         }
         return;
     }
@@ -1875,6 +1895,7 @@ void MainWindow::onUartLine(const QString& line) {
 
 void MainWindow::onEmuRunning(bool running) {
     if (!running) {
+        clearBatteryWire(false);
         m_radioDock->reset();
         if (m_liveAudio) {
             m_liveAudio->stop();
@@ -1995,6 +2016,7 @@ void MainWindow::onMacroResetReady() {
     }
     sendControl(QStringLiteral("reset"));
     appendLogLine(tr("[gui] macro: reset, waiting for STAGE: ready"), true);
+    clearBatteryWire(true);
     if (m_wires) {
         m_wires->pulse(QStringLiteral("display"));
     }

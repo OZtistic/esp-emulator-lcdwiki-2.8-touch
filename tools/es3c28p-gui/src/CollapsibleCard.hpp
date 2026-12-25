@@ -21,6 +21,8 @@ public:
 
     QVBoxLayout* bodyLayout() const { return m_bodyLayout; }
     bool isExpanded() const { return m_expanded; }
+    bool hasHeightForWidth() const override;
+    QSize minimumSizeHint() const override;
     void setSummary(const QString& text);
     void setExpanded(bool expanded);
     void toggleExpanded();

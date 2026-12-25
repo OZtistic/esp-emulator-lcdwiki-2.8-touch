@@ -39,6 +39,7 @@
 
 #include <cstdio>
 
+#include "BatteryDock.hpp"
 #include "CollapsibleCard.hpp"
 #include "DisplayCanvas.hpp"
 #include "EmuProcess.hpp"
@@ -194,15 +195,17 @@ public:
     bool hasCommand(const QString& command) const { return commands.contains(command); }
 
 private:
-    static QByteArray replyFor(const QString& command) {
+    QByteArray replyFor(const QString& command) const {
         if (command == QStringLiteral("part display input redraw") ||
             command == QStringLiteral("part display render") ||
             command == QStringLiteral("ping")) {
             return QByteArrayLiteral("ok");
         }
         if (command == QStringLiteral("part battery state")) {
-            return QByteArrayLiteral(
-                "ok battery_mv=3647 adc_mv=1824 ocv_mv=3700 load_ma=355 drop_mv=53");
+            return QStringLiteral(
+                       "ok battery_mv=3647 adc_mv=1824 ocv_mv=3700 load_ma=%1 drop_mv=53")
+                .arg(m_batteryLoadMa)
+                .toUtf8();
         }
         if (command == QStringLiteral("part led state")) {
             return QByteArrayLiteral("ok frames=0 pixels=0");
@@ -243,6 +246,10 @@ private:
             if (command.isEmpty()) {
                 continue;
             }
+            const QString loadPrefix = QStringLiteral("part battery input set:load-ma=");
+            if (command.startsWith(loadPrefix)) {
+                m_batteryLoadMa = command.mid(loadPrefix.size()).toInt();
+            }
             commands.insert(command);
             socket->write(replyFor(command) + QByteArrayLiteral("\n"));
             socket->flush();
@@ -251,6 +258,7 @@ private:
 
     QByteArray m_buffer;
     QSet<QString> commands;
+    int m_batteryLoadMa = 0;
 };
 
 class FakeUartServer : public FakeTcpServer {
@@ -610,12 +618,13 @@ int main(int argc, char** argv) {
     CHECK(waitUntil([&] {
         return cardSummary(audioCard) == QStringLiteral("silent · -99 dBFS · 0.0 dB · unmuted") &&
                cardSummary(ledCard) == QStringLiteral("no frame · - · frames 0") &&
-               cardSummary(batteryCard) == QStringLiteral("3647 mV · ADC 1824 mV · 0 mA") &&
+               cardSummary(batteryCard) == QStringLiteral("USB power · 3647 mV · ADC 1824 mV · 0 mA") &&
                cardSummary(radioCard) == QStringLiteral("SoftAP myssid · BLE ELF passed") &&
                cardSummary(displayCard) == QStringLiteral("240×320 · no frame") &&
                cardSummary(touchCard) == QStringLiteral("- · - ms") &&
                cardSummary(sdCard) == QStringLiteral("Press Start");
     }));
+    CHECK(wires->isActive(QStringLiteral("battery")));
 
     // Always-on-top and macros stay usable in the fixed layout.
     CHECK(macroResetAction->isEnabled());
@@ -682,6 +691,10 @@ int main(int argc, char** argv) {
         card->setExpanded(true);
     }
     QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    for (CollapsibleCard* card : cards) {
+        CHECK(card->height() >= card->sizeHint().height());
+    }
     QScrollArea* overflowScroll = nullptr;
     for (QScrollArea* scroll : columnScrolls) {
         if (scroll->verticalScrollBar()->maximum() > 0) {
@@ -751,6 +764,7 @@ int main(int argc, char** argv) {
         QCoreApplication::processEvents();
         batteryChevron->click();
         CHECK(batteryCardBase->isExpanded());
+        CHECK(batteryCardBase->height() >= batteryCardBase->sizeHint().height());
         CHECK(audioScroll->verticalScrollBar()->value() > 0);
         CHECK(batteryCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() == 0);
         QCoreApplication::processEvents();
@@ -947,11 +961,6 @@ int main(int argc, char** argv) {
     CHECK(!window.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
     CHECK(window.isVisible());
 
-    macroResetAction->trigger();
-    CHECK(waitUntil([&] { return startControl.hasCommand(QStringLiteral("reset")); }));
-    CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
-                                    Q_ARG(QString, QStringLiteral("STAGE: ready"))));
-    CHECK(logEdit->toPlainText().contains(QStringLiteral("[gui] macro: reset ready")));
     macroTapAction->trigger();
     CHECK(waitUntil([&] {
         return startControl.hasCommand(QStringLiteral("part touch input down:120,160")) &&
@@ -972,10 +981,23 @@ int main(int argc, char** argv) {
         batteryCard->findChild<QPushButton*>(QStringLiteral("BatteryIdleButton"));
     QPushButton* wifiButton =
         batteryCard->findChild<QPushButton*>(QStringLiteral("BatteryWifiTxButton"));
+    QComboBox* powerBox =
+        batteryCard->findChild<QComboBox*>(QStringLiteral("BatteryPowerBox"));
+    QComboBox* modelBox =
+        batteryCard->findChild<QComboBox*>(QStringLiteral("BatteryModelBox"));
     CHECK(batterySlider != nullptr);
     CHECK(resistanceBox != nullptr);
     CHECK(idleButton != nullptr);
     CHECK(wifiButton != nullptr);
+    CHECK(powerBox != nullptr && powerBox->count() == 2);
+    CHECK(modelBox != nullptr && modelBox->count() == 5);
+    if (powerBox) {
+        CHECK(powerBox->currentText() == QStringLiteral("USB powered"));
+        powerBox->setCurrentIndex(1);
+        CHECK(cardSummary(batteryCard).startsWith(QStringLiteral("Battery · ")));
+        powerBox->setCurrentIndex(0);
+        CHECK(cardSummary(batteryCard).startsWith(QStringLiteral("USB power · ")));
+    }
     CHECK(waitUntil([&] {
         return widgetHasText(batteryCard, QStringLiteral("Battery: 3647 mV")) &&
                widgetHasText(batteryCard, QStringLiteral("ADC: 1824 mV")) &&
@@ -983,6 +1005,13 @@ int main(int argc, char** argv) {
                widgetHasText(batteryCard, QStringLiteral("Rest: 3.70 V (3700 mV)")) &&
                batterySlider && batterySlider->value() == 3647;
     }));
+    if (modelBox) {
+        modelBox->setCurrentIndex(1);
+        CHECK(waitUntil([&] {
+            return startControl.hasCommand(
+                QStringLiteral("part battery input set:voltage=4.20"));
+        }));
+    }
     if (wifiButton) {
         wifiButton->click();
         CHECK(waitUntil([&] {
@@ -1005,6 +1034,132 @@ int main(int argc, char** argv) {
                 QStringLiteral("part battery input set:resistance-mohm=200"));
         }));
     }
+    CHECK(modelBox && modelBox->currentText() == QStringLiteral("Custom"));
+
+    // BatteryDock reset restores all controls and the rest label even when the
+    // slider does not move during reset.
+    {
+        BatteryDock dock;
+        dock.setConnected(true);
+        QSlider* dockSlider =
+            dock.findChild<QSlider*>(QStringLiteral("BatteryVoltageSlider"));
+        QSpinBox* dockResistance =
+            dock.findChild<QSpinBox*>(QStringLiteral("BatteryResistanceBox"));
+        QComboBox* dockModel =
+            dock.findChild<QComboBox*>(QStringLiteral("BatteryModelBox"));
+        QComboBox* dockPower =
+            dock.findChild<QComboBox*>(QStringLiteral("BatteryPowerBox"));
+        CHECK(dockSlider != nullptr && dockResistance != nullptr &&
+              dockModel != nullptr && dockPower != nullptr);
+        if (dockSlider && dockResistance && dockModel && dockPower) {
+            dockModel->setCurrentIndex(1);
+            CHECK(dockSlider->value() == 4200);
+            CHECK(dockResistance->value() == 150);
+            dockSlider->setValue(3700);
+            CHECK(dockModel->currentText() == QStringLiteral("Custom"));
+            BatteryReading reading;
+            reading.batteryMv = 3700;
+            reading.adcMv = 1850;
+            reading.ocvMv = 4200;
+            reading.dropMv = 0;
+            dock.setReadback(reading);
+            CHECK(widgetHasText(&dock, QStringLiteral("Rest: 4.20 V (4200 mV)")));
+            CHECK(dockSlider->value() == 3700);
+            dockPower->setCurrentIndex(1);
+            dockResistance->setValue(200);
+            dock.reset();
+            CHECK(dockPower->currentIndex() == 0);
+            CHECK(dockModel->currentIndex() == 0);
+            CHECK(dockSlider->value() == 3700);
+            CHECK(dockResistance->value() == 150);
+            CHECK(widgetHasText(&dock, QStringLiteral("Rest: 3.70 V (3700 mV)")));
+            CHECK(cardSummary(&dock) == QStringLiteral("Press Start"));
+        }
+    }
+    // Wire animation timer runs while a wire is held or pulsing, and stops
+    // when both are clear.
+    {
+        WireOverlay testWires(nullptr);
+        QWidget testCard;
+        testWires.addWire(QStringLiteral("battery"), &testCard, true);
+        const auto spin = [](int ms) {
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed() < ms) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+            }
+        };
+        CHECK(!testWires.isAnimating());
+        testWires.setActive(QStringLiteral("battery"), true);
+        CHECK(testWires.isAnimating());
+        testWires.pulse(QStringLiteral("battery"), 30);
+        spin(50);
+        CHECK(testWires.isAnimating());
+        testWires.setActive(QStringLiteral("battery"), false);
+        CHECK(!testWires.isAnimating());
+        testWires.pulse(QStringLiteral("battery"), 20);
+        CHECK(testWires.isAnimating());
+        spin(50);
+        CHECK(!testWires.isAnimating());
+        testWires.setActive(QStringLiteral("battery"), true);
+        testWires.setActive(QStringLiteral("battery"), false);
+        CHECK(!testWires.isAnimating());
+    }
+    // The battery wire stays active for the whole emulator session, even at
+    // 0 mA load.
+    CHECK(wires->isActive(QStringLiteral("battery")));
+    QSlider* batteryLoadSlider =
+        batteryCard->findChild<QSlider*>(QStringLiteral("BatteryLoadSlider"));
+    CHECK(batteryLoadSlider != nullptr);
+    if (batteryLoadSlider) {
+        batteryLoadSlider->setValue(0);
+        CHECK(waitUntil([&] {
+            return startControl.hasCommand(
+                QStringLiteral("part battery input set:load-ma=0"));
+        }));
+    }
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onControlCommandReply", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral("part battery state")),
+        Q_ARG(QString, QStringLiteral(
+                       "ok battery_mv=3700 adc_mv=1850 ocv_mv=3700 load_ma=0 drop_mv=0"))));
+    CHECK(wires->isActive(QStringLiteral("battery")));
+
+    // Reset chip, Restart + ready, and EN low return the battery wire to the
+    // default state and keep readback from relighting it.
+    QAction* resetChipAction = window.findChild<QAction*>(QStringLiteral("ResetChipAction"));
+    CHECK(resetChipAction != nullptr);
+    if (resetChipAction) {
+        resetChipAction->trigger();
+        CHECK(!wires->isActive(QStringLiteral("battery")));
+        CHECK(QMetaObject::invokeMethod(
+            &window, "onControlCommandReply", Qt::DirectConnection,
+            Q_ARG(QString, QStringLiteral("part battery state")),
+            Q_ARG(QString, QStringLiteral(
+                           "ok battery_mv=3600 adc_mv=1800 ocv_mv=3600 load_ma=0 drop_mv=0"))));
+        CHECK(!wires->isActive(QStringLiteral("battery")));
+    }
+    enLowAction->trigger();
+    CHECK(!wires->isActive(QStringLiteral("battery")));
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onControlCommandReply", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral("part battery state")),
+        Q_ARG(QString, QStringLiteral(
+                       "ok battery_mv=3550 adc_mv=1775 ocv_mv=3550 load_ma=0 drop_mv=0"))));
+    CHECK(!wires->isActive(QStringLiteral("battery")));
+    enHighAction->trigger();
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onControlCommandReply", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral("part battery state")),
+        Q_ARG(QString, QStringLiteral(
+                       "ok battery_mv=3540 adc_mv=1770 ocv_mv=3540 load_ma=0 drop_mv=0"))));
+    CHECK(wires->isActive(QStringLiteral("battery")));
+    macroResetAction->trigger();
+    CHECK(!wires->isActive(QStringLiteral("battery")));
+    CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
+                                    Q_ARG(QString, QStringLiteral("STAGE: ready"))));
+    CHECK(logEdit->toPlainText().contains(QStringLiteral("[gui] macro: reset ready")));
+    CHECK(!wires->isActive(QStringLiteral("battery")));
 
     // UART log colour coding: STAGE: ready is bold green; errors are red.
     const auto checkLogBlock = [logEdit](const QString& text, const QColor& color, bool bold) {
@@ -1119,6 +1274,13 @@ int main(int argc, char** argv) {
                startAction->isEnabled() && !stopAction->isEnabled() &&
                startControl.disconnects >= 1 && startUart.disconnects >= 1;
     }));
+    CHECK(waitUntil([&] { return !wires->isActive(QStringLiteral("battery")); }));
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onControlCommandReply", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral("part battery state")),
+        Q_ARG(QString, QStringLiteral(
+                       "ok battery_mv=3600 adc_mv=1800 ocv_mv=3600 load_ma=0 drop_mv=0"))));
+    CHECK(!wires->isActive(QStringLiteral("battery")));
     for (CollapsibleCard* card : cards) {
         CHECK(cardSummary(card) == QStringLiteral("Press Start"));
     }
@@ -1136,6 +1298,10 @@ int main(int argc, char** argv) {
                stageLabel->text() == QStringLiteral("Stage: ready") &&
                connectionLabel->text() == QStringLiteral("Connected (attached)");
     }));
+    CHECK(waitUntil([&] { return wires->isActive(QStringLiteral("battery")); }));
+    CHECK(powerBox && powerBox->currentIndex() == 0);
+    CHECK(modelBox && modelBox->currentIndex() == 0);
+    CHECK(resistanceBox && resistanceBox->value() == 150);
     CHECK(!startAction->isEnabled());
     CHECK(stopAction->isEnabled());
     {
@@ -1153,6 +1319,7 @@ int main(int argc, char** argv) {
                startAction->isEnabled() && !stopAction->isEnabled() &&
                attachControl.disconnects >= 1 && attachUart.disconnects >= 1;
     }));
+    CHECK(waitUntil([&] { return !wires->isActive(QStringLiteral("battery")); }));
 
     // Geometry save: close the shown window and check that the geometry is
     // written and restored. The layout itself is fixed.

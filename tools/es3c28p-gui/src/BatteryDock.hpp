@@ -3,6 +3,7 @@
 #include "CollapsibleCard.hpp"
 #include "BatteryState.hpp"
 
+class QComboBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -31,6 +32,8 @@ private slots:
 
 private:
     void updateSummary();
+    void updateRestLabel();
+    void setModelCustom();
     static constexpr int kMinMv = 3000;
     static constexpr int kMaxMv = 4200;
     static constexpr int kDefaultMv = 3700;
@@ -38,9 +41,10 @@ private:
     static constexpr int kIdleLoadMa = 40;
     static constexpr int kWifiTxLoadMa = 355;
     static constexpr int kMaxResistanceMohm = 500;
-    static constexpr int kDefaultResistanceMohm = 150;
     static constexpr int kMaxSamples = 6;
 
+    QComboBox* m_powerBox = nullptr;
+    QComboBox* m_modelBox = nullptr;
     QSlider* m_slider = nullptr;
     QSlider* m_loadSlider = nullptr;
     QSpinBox* m_resistanceBox = nullptr;
@@ -57,6 +61,7 @@ private:
     QTimer* m_sendTimer = nullptr;
     QTimer* m_loadTimer = nullptr;
     QTimer* m_resistanceTimer = nullptr;
+    bool m_applyingModel = false;
     int m_restMv = kDefaultMv;
     int m_lastBatteryMv = -1;
     int m_lastAdcMv = -1;

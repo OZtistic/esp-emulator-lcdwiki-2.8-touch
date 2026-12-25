@@ -103,7 +103,9 @@ CollapsibleCard::CollapsibleCard(const QString& title, const QString& subtitle,
     setAttribute(Qt::WA_StyledBackground, true);
     setMinimumWidth(240);
     setMaximumWidth(292);
-    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    // Keep at least the full size hint height so a card cannot be squeezed;
+    // the column scrolls instead when expanded cards make it taller.
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     setFocusPolicy(Qt::ClickFocus);
 
     m_root = new QVBoxLayout(this);
@@ -150,6 +152,14 @@ CollapsibleCard::CollapsibleCard(const QString& title, const QString& subtitle,
 
 void CollapsibleCard::setSummary(const QString& text) {
     m_summary->setSummary(text);
+}
+
+bool CollapsibleCard::hasHeightForWidth() const {
+    return false;
+}
+
+QSize CollapsibleCard::minimumSizeHint() const {
+    return sizeHint();
 }
 
 void CollapsibleCard::setExpanded(bool expanded) {

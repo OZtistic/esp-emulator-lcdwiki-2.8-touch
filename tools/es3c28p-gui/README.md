@@ -158,8 +158,11 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   Curved wires run from each card to the board. Each wire is dim gray until
   its part sends or gets input, then it lights in orange with moving dashes
   for a moment: while sound plays, on codec inputs (microphone mute, test
-  tone), on battery voltage, load, or resistance changes, on touch down, move,
-  and up, on `SD:` UART lines, and on Reset chip or Restart + ready. The LED
+  tone), on battery voltage, load, or resistance changes, and stays active
+  from emulator start while the battery part is attached until Stop,
+  disconnect, Reset chip, Restart + ready, or EN low. After a reset or EN low
+  it stays dim until the next Start, Attach, or EN high. It also pulses on touch down,
+  move, and up, on `SD:` UART lines, and on Reset chip or Restart + ready. The LED
   wire stays dim because the demo only reports LED output. The radio wire
   pulses on SoftAP and BLE emulator lines (the web page has no radio card).
   The console panel is at the bottom. On startup the app restores only the
@@ -205,7 +208,11 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 - **Mouse on the canvas**: left press sends
   `part touch input down:X,Y`, drag sends `move:X,Y`, and release sends
   `up`. Coordinates are the native 240 x 320 panel pixels.
-- **Battery card**: the voltage slider is the cell rest (open-circuit)
+- **Battery card**: the **Power** selector labels the test as **USB powered**
+  or **Battery** and prefixes the summary line; the emulated ADC still reads
+  the cell. The **Battery model** selector has 1S Li-ion presets that set the
+  rest voltage and internal resistance; moving either control switches it to
+  **Custom**. The voltage slider is the cell rest (open-circuit)
   voltage, 3.00 to 4.20 V (10 mV steps). It sends `part battery input
   set:voltage=<volts>` 120 ms after the last change. The **load** slider
   covers 0 to 400 mA (5 mA steps) and sends `part battery input
@@ -218,9 +225,10 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   drag it, and returns to the rest voltage when the load goes away.
   Recent samples shows up to 6 changed readings with the time (battery /
   ADC mV); the newest is on top. The controls are disabled until the
-  control channel connects. Start and Attach reset rest voltage to 3.70 V,
-  load to 0 mA, and resistance to 150 mΩ. Stop or a control disconnect
-  clears the readback and samples and disables the controls.
+  control channel connects. Start and Attach reset Power to **USB powered**,
+  Battery model to **1S Li-ion 3.7 V**, rest voltage to 3.70 V, load to
+  0 mA, and resistance to 150 mΩ. Stop or a control disconnect clears the
+  readback and samples and disables the controls.
 - **Speaker card**: shows the ES8311 codec state from `part codec state`,
   which it polls every 500 ms. It shows `State: playing` or `State: silent`,
   the level in dBFS, the volume in dB, mute and amplifier state, the play and

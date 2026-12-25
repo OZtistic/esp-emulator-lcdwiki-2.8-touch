@@ -39,11 +39,21 @@ WireOverlay::WireOverlay(QWidget* stage, QWidget* parent) : QWidget(parent), m_s
                 ++it;
             }
         }
-        if (m_pulses.isEmpty()) {
-            m_timer.stop();
-        }
+        updateTimer();
         update();
     });
+}
+
+void WireOverlay::updateTimer() {
+    const bool needed = !m_active.isEmpty() || !m_pulses.isEmpty();
+    if (needed == m_timer.isActive()) {
+        return;
+    }
+    if (needed) {
+        m_timer.start();
+    } else {
+        m_timer.stop();
+    }
 }
 
 void WireOverlay::setBoard(QWidget* board) {
@@ -87,13 +97,36 @@ void WireOverlay::pulse(const QString& name, int ms) {
     for (const Wire& wire : m_wires) {
         if (wire.name == name) {
             m_pulses.insert(name, {nowMs(), ms});
-            if (!m_timer.isActive()) {
-                m_timer.start();
-            }
+            updateTimer();
             update();
             return;
         }
     }
+}
+
+void WireOverlay::setActive(const QString& name, bool active) {
+    if (active) {
+        if (m_active.contains(name)) {
+            return;
+        }
+        m_active.insert(name);
+    } else {
+        const bool wasHeld = m_active.remove(name);
+        const bool hadPulse = m_pulses.remove(name);
+        if (!wasHeld && !hadPulse) {
+            return;
+        }
+    }
+    updateTimer();
+    update();
+}
+
+bool WireOverlay::isActive(const QString& name) const {
+    if (m_active.contains(name)) {
+        return true;
+    }
+    const auto it = m_pulses.constFind(name);
+    return it != m_pulses.constEnd() && nowMs() - it.value().started < it.value().ms;
 }
 
 bool WireOverlay::eventFilter(QObject* watched, QEvent* event) {
@@ -173,7 +206,8 @@ void WireOverlay::paintEvent(QPaintEvent* event) {
         path.cubicTo(QPointF(mid, y1), QPointF(mid, y2), QPointF(x2, y2));
 
         const auto it = m_pulses.constFind(wire.name);
-        const bool active = it != m_pulses.constEnd() && now - it.value().started < it.value().ms;
+        const bool active = m_active.contains(wire.name) ||
+            (it != m_pulses.constEnd() && now - it.value().started < it.value().ms);
         QPen pen(QColor(active ? Theme::kAccent : Theme::kLine));
         pen.setWidthF(kPenWidth);
         pen.setCapStyle(Qt::FlatCap);

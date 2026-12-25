@@ -101,6 +101,7 @@ private:
     void resetRunLabels();
     void updateTouchSummary();
     void clearRunState();
+    void clearBatteryWire(bool suppressReadback);
     void setState(SessionState state);
     void maybeFinishClose();
     void requestBatteryState();
@@ -172,6 +173,7 @@ private:
     bool m_controlConnected = false;
     bool m_uartConnected = false;
     bool m_attachedMode = false;
+    bool m_batteryWireSuppressed = false;
     bool m_closing = false;
     bool m_touchPending = false;
     bool m_pingLogged = false;

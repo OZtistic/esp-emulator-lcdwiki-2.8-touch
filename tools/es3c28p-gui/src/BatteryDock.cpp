@@ -1,5 +1,6 @@
 #include "BatteryDock.hpp"
 
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -10,6 +11,23 @@
 #include <QTime>
 #include <QTimer>
 #include <QVBoxLayout>
+
+namespace {
+
+struct BatteryModel {
+    const char* label;
+    int mv;
+    int mohm;
+};
+
+constexpr BatteryModel kBatteryModels[] = {
+    {QT_TR_NOOP("1S Li-ion 3.7 V"), 3700, 150},
+    {QT_TR_NOOP("1S Li-ion 4.2 V"), 4200, 150},
+    {QT_TR_NOOP("1S Li-ion 3.0 V"), 3000, 150},
+    {QT_TR_NOOP("1S Li-ion 500 mOhm"), 3700, 500},
+};
+
+} // namespace
 
 BatteryDock::BatteryDock(QWidget* parent)
     : CollapsibleCard(tr("Battery"), tr("ADC · GPIO 9"), parent) {
@@ -44,6 +62,31 @@ BatteryDock::BatteryDock(QWidget* parent)
     dropRow->addStretch(1);
     dropRow->addWidget(m_setLabel);
     detailsLayout->addLayout(dropRow);
+
+    QHBoxLayout* powerRow = new QHBoxLayout();
+    QLabel* powerLabel = new QLabel(tr("Power"), m_details);
+    powerLabel->setProperty("muted", true);
+    m_powerBox = new QComboBox(m_details);
+    m_powerBox->setObjectName(QStringLiteral("BatteryPowerBox"));
+    m_powerBox->addItems({tr("USB powered"), tr("Battery")});
+    m_powerBox->setToolTip(tr("Power source label for this test. The emulated ADC still measures the cell."));
+    powerRow->addWidget(powerLabel);
+    powerRow->addWidget(m_powerBox, 1);
+    detailsLayout->addLayout(powerRow);
+
+    QHBoxLayout* modelRow = new QHBoxLayout();
+    QLabel* modelLabel = new QLabel(tr("Battery model"), m_details);
+    modelLabel->setProperty("muted", true);
+    m_modelBox = new QComboBox(m_details);
+    m_modelBox->setObjectName(QStringLiteral("BatteryModelBox"));
+    for (const BatteryModel& model : kBatteryModels) {
+        m_modelBox->addItem(tr(model.label));
+    }
+    m_modelBox->addItem(tr("Custom"));
+    m_modelBox->setToolTip(tr("Battery model preset. Sets rest voltage and internal resistance; move either control for custom values."));
+    modelRow->addWidget(modelLabel);
+    modelRow->addWidget(m_modelBox, 1);
+    detailsLayout->addLayout(modelRow);
 
     QLabel* restLabel = new QLabel(tr("Rest"), m_details);
     restLabel->setProperty("muted", true);
@@ -94,7 +137,7 @@ BatteryDock::BatteryDock(QWidget* parent)
     m_resistanceBox->setObjectName(QStringLiteral("BatteryResistanceBox"));
     m_resistanceBox->setRange(0, kMaxResistanceMohm);
     m_resistanceBox->setSingleStep(10);
-    m_resistanceBox->setValue(kDefaultResistanceMohm);
+    m_resistanceBox->setValue(kBatteryModels[0].mohm);
     m_resistanceBox->setSuffix(tr(" mOhm"));
     m_resistanceBox->setToolTip(tr("Internal cell resistance (0 to 500 mOhm)."));
     resistanceRow->addWidget(m_resistanceBox);
@@ -124,6 +167,19 @@ BatteryDock::BatteryDock(QWidget* parent)
     m_resistanceTimer =
         makeSendTimer([this] { emit resistanceRequested(m_resistanceBox->value()); });
 
+    connect(m_powerBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { updateSummary(); });
+    connect(m_modelBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int index) {
+                if (index < 0 || index >= m_modelBox->count() - 1) {
+                    return;
+                }
+                const BatteryModel& model = kBatteryModels[index];
+                m_applyingModel = true;
+                m_slider->setValue(model.mv);
+                m_resistanceBox->setValue(model.mohm);
+                m_applyingModel = false;
+            });
     connect(m_slider, &QSlider::valueChanged, this, &BatteryDock::onSliderChanged);
     connect(m_loadSlider, &QSlider::valueChanged, this, [this](int ma) {
         m_loadLabel->setText(tr("Load: %1 mA").arg(ma));
@@ -134,6 +190,9 @@ BatteryDock::BatteryDock(QWidget* parent)
     });
     connect(m_resistanceBox, QOverload<int>::of(&QSpinBox::valueChanged), this,
             [this](int) {
+                if (!m_applyingModel) {
+                    setModelCustom();
+                }
                 if (m_resistanceBox->isEnabled()) {
                     m_resistanceTimer->start();
                 }
@@ -146,25 +205,45 @@ BatteryDock::BatteryDock(QWidget* parent)
     });
 
     setConnected(false);
+    m_applyingModel = true;
     onSliderChanged(m_slider->value());
     m_loadLabel->setText(tr("Load: %1 mA").arg(m_loadSlider->value()));
+    m_applyingModel = false;
 }
 
 void BatteryDock::updateSummary() {
     if (m_lastBatteryMv < 0 || m_lastAdcMv < 0) {
         return;
     }
-    setSummary(tr("%1 mV · ADC %2 mV · %3 mA")
+    const QString source = m_powerBox->currentIndex() == 1 ? tr("Battery") : tr("USB power");
+    setSummary(tr("%1 · %2 mV · ADC %3 mV · %4 mA")
+                   .arg(source)
                    .arg(m_lastBatteryMv)
                    .arg(m_lastAdcMv)
                    .arg(m_loadSlider->value()));
 }
 
+void BatteryDock::setModelCustom() {
+    const int customIndex = m_modelBox->count() - 1;
+    if (m_modelBox->currentIndex() == customIndex) {
+        return;
+    }
+    const QSignalBlocker blocker(m_modelBox);
+    m_modelBox->setCurrentIndex(customIndex);
+}
+
+void BatteryDock::updateRestLabel() {
+    m_setLabel->setText(tr("Rest: %1 V (%2 mV)")
+                            .arg(QString::number(m_restMv / 1000.0, 'f', 2))
+                            .arg(m_restMv));
+}
+
 void BatteryDock::onSliderChanged(int mv) {
     m_restMv = mv;
-    m_setLabel->setText(tr("Rest: %1 V (%2 mV)")
-                            .arg(QString::number(mv / 1000.0, 'f', 2))
-                            .arg(mv));
+    updateRestLabel();
+    if (!m_applyingModel) {
+        setModelCustom();
+    }
     if (m_slider->isEnabled()) {
         m_sendTimer->start();
     }
@@ -173,6 +252,8 @@ void BatteryDock::onSliderChanged(int mv) {
 void BatteryDock::setConnected(bool connected) {
     m_details->setVisible(connected);
     m_emptyLabel->setVisible(!connected);
+    m_powerBox->setEnabled(connected);
+    m_modelBox->setEnabled(connected);
     m_slider->setEnabled(connected);
     m_loadSlider->setEnabled(connected);
     m_resistanceBox->setEnabled(connected);
@@ -195,9 +276,19 @@ void BatteryDock::setConnected(bool connected) {
 
 void BatteryDock::reset() {
     setConnected(false);
-    m_slider->setValue(kDefaultMv);
+    {
+        const QSignalBlocker powerBlock(m_powerBox);
+        m_powerBox->setCurrentIndex(0);
+        const QSignalBlocker modelBlock(m_modelBox);
+        m_modelBox->setCurrentIndex(0);
+    }
+    m_applyingModel = true;
+    m_restMv = kBatteryModels[0].mv;
+    m_slider->setValue(m_restMv);
+    updateRestLabel();
     m_loadSlider->setValue(0);
-    m_resistanceBox->setValue(kDefaultResistanceMohm);
+    m_resistanceBox->setValue(kBatteryModels[0].mohm);
+    m_applyingModel = false;
 }
 
 void BatteryDock::setReadback(const BatteryReading& reading) {
@@ -213,9 +304,7 @@ void BatteryDock::setReadback(const BatteryReading& reading) {
     m_dropLabel->setText(tr("Drop: %1 mV").arg(reading.dropMv));
     if (reading.ocvMv > 0 && reading.ocvMv != m_restMv) {
         m_restMv = reading.ocvMv;
-        m_setLabel->setText(tr("Rest: %1 V (%2 mV)")
-                                .arg(QString::number(m_restMv / 1000.0, 'f', 2))
-                                .arg(m_restMv));
+        updateRestLabel();
     }
     // Move the slider to the loaded terminal voltage. The blocker stops this
     // move from sending the loaded value back as a new rest voltage.
