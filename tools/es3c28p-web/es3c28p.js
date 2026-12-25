@@ -422,7 +422,7 @@ function renderSd() {
   } else {
     $("sd-note").textContent = sd.note
       ? `Mounted: no · ${sd.note}`
-      : "No card. Pick a card image, then press Restart.";
+      : "No card. Pick a card image, then press Reset chip.";
   }
 }
 function sdLine(line) {
@@ -458,7 +458,7 @@ $("sd-file").onchange = async () => {
   sdCard = { bytes };
   sd.mount = false;
   sd.files = [];
-  sd.note = `${file.name} picked. Press Restart to mount it.`;
+  sd.note = `${file.name} picked. Press Reset chip to mount it.`;
   renderSd();
   $("sd-save").disabled = false;
 };
@@ -466,16 +466,51 @@ $("sd-save").onclick = () => {
   const img = emu.sd_image();
   if (!img || !img.length) {
     sd.mount = false;
-    sd.note = "No card image to save. Pick a card and press Restart first.";
+    sd.note = "No card image to save. Pick a card and press Reset chip first.";
     renderSd();
     return;
   }
   download(new Blob([img], { type: "application/octet-stream" }), "es3c28p-card.img");
 };
 
-// --- quick actions: Tap center, Battery 3.6 V, Restart ------------------------
+// --- quick actions: Tap center, Battery 3.6 V, Reset chip, Restart + ready ----
+
+let readyTimer = null;
+let waitingForReady = false;
+
+function isReadyLine(line) {
+  const t = line.trim();
+  return t.startsWith("STAGE:") && t.slice(6).trim() === "ready";
+}
+
+function restartChip() {
+  if (sdCard) {
+    if (sdAttached) {
+      emu.sd_eject();
+      sdAttached = false;
+    }
+    const slot = board.devices?.sd?.slot ?? 1;
+    emu.sd_attach(new Uint8Array(sdCard.bytes), `slot=${slot}`);
+    sdAttached = true;
+  }
+  emu.restart();
+  send("display", "redraw");
+  put("chip reset", "dim");
+}
+
+function waitForReady() {
+  clearTimeout(readyTimer);
+  waitingForReady = true;
+  put("restart + ready: waiting for STAGE: ready", "dim");
+  readyTimer = setTimeout(() => {
+    if (!waitingForReady) return;
+    waitingForReady = false;
+    put("restart + ready: timed out waiting for STAGE: ready");
+  }, 15000);
+}
 
 $("tap-center").onclick = () => {
+  $("touch-readout").textContent = "120,160";
   send("touch", "down:120,160");
   setTimeout(() => send("touch", "up"), 80);
 };
@@ -487,18 +522,15 @@ $("battery-36").onclick = () => {
 };
 $("restart").onclick = () => {
   try {
-    if (sdCard) {
-      if (sdAttached) {
-        emu.sd_eject();
-        sdAttached = false;
-      }
-      const slot = board.devices?.sd?.slot ?? 1;
-      emu.sd_attach(new Uint8Array(sdCard.bytes), `slot=${slot}`);
-      sdAttached = true;
-    }
-    emu.restart();
-    send("display", "redraw");
-    put("chip reset", "dim");
+    restartChip();
+  } catch (e) {
+    fail(String((e && e.message) || e));
+  }
+};
+$("restart-ready").onclick = () => {
+  try {
+    restartChip();
+    waitForReady();
   } catch (e) {
     fail(String((e && e.message) || e));
   }
@@ -583,6 +615,15 @@ $("start").onclick = async () => {
         const line = raw.trimEnd();
         if (!line) continue;
         put(line);
+        if (line.startsWith("STAGE:")) {
+          $("stage-readout").textContent = line.slice(6).trim();
+          if (waitingForReady && isReadyLine(line)) {
+            waitingForReady = false;
+            clearTimeout(readyTimer);
+            readyTimer = null;
+            put("restart + ready: STAGE: ready", "dim");
+          }
+        }
         if (line.startsWith("SD:")) { pulse("sd"); sdLine(line); }
       }
     }, (e) => fail(String((e && e.message) || e)));
@@ -590,7 +631,7 @@ $("start").onclick = async () => {
     document.body.classList.add("running");
     status("running", "ok");
 
-    for (const id of ["restart", "tap-center", "battery-36", "listen", "sd-pick", "battery-rest",
+    for (const id of ["restart", "restart-ready", "tap-center", "battery-36", "listen", "sd-pick", "battery-rest",
                       "battery-idle", "battery-wifi", "battery-load", "battery-res"]) {
       $(id).disabled = false;
     }
@@ -605,7 +646,9 @@ $("start").onclick = async () => {
       // the portrait y, and display y is the portrait x from the right edge.
       const x = Math.floor((landscape ? 1 - v : u) * W);
       const y = Math.floor((landscape ? u : v) * H);
-      return `${Math.max(0, Math.min(W - 1, x))},${Math.max(0, Math.min(H - 1, y))}`;
+      const point = `${Math.max(0, Math.min(W - 1, x))},${Math.max(0, Math.min(H - 1, y))}`;
+      $("touch-readout").textContent = point;
+      return point;
     };
     let down = false;
     canvas.addEventListener("pointerdown", (ev) => {
@@ -614,7 +657,13 @@ $("start").onclick = async () => {
       down = true;
       send("touch", "down:" + at(ev));
     });
-    canvas.addEventListener("pointermove", (ev) => { if (down) send("touch", "move:" + at(ev)); });
+    canvas.addEventListener("pointermove", (ev) => {
+      const point = at(ev);
+      if (down) send("touch", "move:" + point);
+    });
+    canvas.addEventListener("pointerleave", () => {
+      if (!down) $("touch-readout").textContent = "-";
+    });
     const lift = () => { if (down) { down = false; send("touch", "up"); } };
     canvas.addEventListener("pointerup", lift);
     canvas.addEventListener("pointercancel", lift);

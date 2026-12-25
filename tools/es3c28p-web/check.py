@@ -294,10 +294,14 @@ def js_state(cdp):
       const c = $("screen");
       const r = c.getBoundingClientRect();
       const stage = $("stage").getBoundingClientRect();
+      const header = document.querySelector("header");
       const pressed = (id) => $(id).getAttribute("aria-pressed");
       return {
         status: $("status").textContent,
         dot: $("status-dot").className,
+        stage: $("stage-readout").textContent,
+        touch: $("touch-readout").textContent,
+        headFits: header.scrollWidth <= header.clientWidth,
         panel: $("panel-size").textContent,
         glass: [$("glass").offsetWidth, $("glass").offsetHeight],
         rect: [Math.round(r.width), Math.round(r.height)],
@@ -321,6 +325,8 @@ def js_log(cdp):
       return {
         status: $("status").textContent,
         dot: $("status-dot").className,
+        stage: $("stage-readout").textContent,
+        touch: $("touch-readout").textContent,
         count: lines.length,
         lines,
         last: lines[lines.length - 1] || "",
@@ -410,10 +416,15 @@ def run_checks(cdp, card_path):
         state = js_state(cdp)
         cards = evaluate(cdp, """(() => ({
           count: document.querySelectorAll(".card").length,
-          missing: ["zoom-fit", "zoom-1x", "zoom-2x", "rotate", "screen"].filter((id) => !document.getElementById(id)),
+          missing: ["zoom-fit", "zoom-1x", "zoom-2x", "rotate", "screen", "restart-ready",
+                    "stage-readout", "touch-readout"].filter((id) => !document.getElementById(id)),
+          restartReadyDisabled: document.getElementById("restart-ready").disabled,
         }))()""")
         require(not cards["missing"], f"missing elements: {cards['missing']}")
         require(cards["count"] == 6, f"expected 6 cards, found {cards['count']}")
+        require(cards["restartReadyDisabled"], "Restart + ready starts enabled")
+        require(state["stage"] == "-" and state["touch"] == "-", f"initial readouts are {state['stage']} / {state['touch']}")
+        require(state["headFits"], "top bar overflows at 1300 px")
         require(state["panel"] == "240 × 320", f"panel pill is {state['panel']}")
         require(state["rect"] == [240, 320], f"1x canvas is {state['rect']}")
         require(state["pressed"] == {"fit": "false", "1x": "true", "2x": "false"},
@@ -453,6 +464,9 @@ def run_checks(cdp, card_path):
         })()""")
         require(state["status"] == "running", f"status is {state['status']}")
         require(state["dot"] == "dot ok", f"status dot is {state['dot']}")
+        require(state["stage"] == "ready", f"stage pill is {state['stage']}")
+        require(state["touch"] == "-", f"touch point pill is {state['touch']}")
+        require(not evaluate(cdp, "document.getElementById('restart-ready').disabled"), "Restart + ready stayed disabled")
         require(stats["details"] == 6 and stats["empty"] == 0, f"cards not filled: {stats}")
         require(stats["nonblack"] > 1000 and stats["colors"] > 10, f"LCD is blank: {stats}")
         require(stats["screens"] > 0, "no SCREEN: line in the log")
@@ -469,7 +483,8 @@ def run_checks(cdp, card_path):
         fit = wait_state(lambda s: s["pressed"]["fit"] == "true" and s["inside"], "Fit")
         require(abs(fit["rect"][0] / fit["rect"][1] - 0.75) < 0.01, f"Fit aspect is {fit['rect']}")
         cdp.call("Emulation.setDeviceMetricsOverride", {"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": False})
-        wait_state(lambda s: s["win"] == [900, 700] and s["rect"] != fit["rect"] and s["inside"], "Fit resize")
+        small = wait_state(lambda s: s["win"] == [900, 700] and s["rect"] != fit["rect"] and s["inside"], "Fit resize")
+        require(small["headFits"], "top bar overflows at 900 px")
         cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1300, "height": 800, "deviceScaleFactor": 1, "mobile": False})
         wait_state(lambda s: s["win"] == [1300, 800] and s["inside"], "restored Fit")
         click("zoom-1x")
@@ -504,6 +519,7 @@ def run_checks(cdp, card_path):
           const fresh = [...document.querySelectorAll("#log > div")].slice({before}).map((x) => x.textContent);
           return fresh.includes("TOUCH: x=239 y=0") && fresh.includes("TOUCH: released");
         }})()""", "landscape touch", 5)
+        require(js_state(cdp)["touch"] == "239,0", f"touch point pill is {js_state(cdp)['touch']}")
         click("rotate")
         wait_state(lambda s: not s["landscape"] and s["rect"] == [240, 320], "portrait again")
 
@@ -514,6 +530,7 @@ def run_checks(cdp, card_path):
           .map((x) => x.textContent).includes("TOUCH: x=120 y=160")""", "center touch", 3)
         fresh = js_log(cdp)["lines"][before:]
         require("TOUCH: released" in fresh, f"no release line: {fresh}")
+        require(js_log(cdp)["touch"] == "120,160", f"touch point pill is {js_log(cdp)['touch']}")
 
     def battery_preset():
         click("battery-wifi")
@@ -601,6 +618,19 @@ def run_checks(cdp, card_path):
         require(record["name"] == "es3c28p-card.img" and record["type"] == "application/octet-stream", f"card download is {record['name']} / {record['type']}")
         require(record["size"] == 4 * 1024 * 1024, f"card download size is {record['size']}")
 
+    def restart_ready():
+        before = js_log(cdp)["count"]
+        click("restart-ready")
+        fresh, log = wait_reset(before)
+        require("restart + ready: waiting for STAGE: ready" in fresh,
+                f"waiting line missing: {fresh}")
+        require("restart + ready: STAGE: ready" in fresh,
+                f"ready line missing: {fresh}")
+        require(not any("timed out" in x for x in fresh), f"Restart + ready timed out: {fresh}")
+        require(log["stage"] == "ready", f"stage pill after Restart + ready is {log['stage']}")
+        require(log["dot"] == "dot ok", f"status dot after Restart + ready is {log['dot']}")
+        require_card_mount(fresh, log, "restart + ready")
+
     check("page loaded with default 1x zoom", page_loaded)
     check("Start runs the firmware and draws the LCD", start_runs)
     check("zoom 2x, 1x, Fit, and window resize", zoom_portrait)
@@ -611,6 +641,7 @@ def run_checks(cdp, card_path):
     check("Save screen PNG keeps panel size", save_png)
     check("Card pick and first Reset chip mount the card", card_mount)
     check("Second Reset chip keeps the card mounted", repeated_reset)
+    check("Restart + ready quick action waits for STAGE: ready", restart_ready)
 
     passed = sum(1 for _, err in results if not err)
     failed = len(results) - passed

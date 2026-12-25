@@ -15,8 +15,13 @@ The page copies the layout of the supplier's board page
 (`mosaico/index.html` in the esp-emu v1.6.0 release), with the same look and
 parts:
 
-- Top bar: `ESP-ES3C28P` brand, a tag line, the **Start** and **Reset chip**
-  buttons, a status pill, and a screen pill in frames per second.
+- Top bar: `ESP-ES3C28P` brand, a tag line, the **Start**, **Reset chip**,
+  and **Restart + ready** buttons, a status pill, a stage pill, a panel
+  pill, and a screen pill in frames per second. The stage pill shows the
+  last firmware stage value, for example `ready`. The panel pill shows the
+  last touch point in panel pixels, for example `120,160`.
+  **Restart + ready** restarts the chip and waits for the firmware
+  `STAGE: ready` line, with a 15 s timeout.
 - Stage: the board in the middle, with the 240 x 320 LCD in a white body.
   Click or drag on the LCD to touch. Under the LCD are the panel pill, the
   **Fit**, **1x**, and **2x** zoom buttons, and a **Rotate to landscape**
@@ -90,8 +95,9 @@ python tools/es3c28p-web/start.py
 
 It runs `stage.ps1` when the staged page is missing or out of date, starts
 `serve.py` on `127.0.0.1`, and opens the page in the default browser. Press
-Ctrl+C to stop the server. Use `--port 9000` to change the first port tried
-and `--no-browser` to skip opening the browser.
+Ctrl+C to stop the server. If a port is busy, the script tries the next free
+port. Use `--port 9000` to change the starting port and `--no-browser` to
+skip opening the browser.
 
 You can also start the staged folder by hand:
 
@@ -110,10 +116,11 @@ and the correct MIME type for `.wasm` files.
 `check.py` opens the staged page in a headless browser, runs the main
 controls, and prints `PASS` or `FAIL` for each check. It starts `serve.py`
 and makes a temporary 4 MiB test card image by itself. It checks the page
-load and default zoom, Start and the LCD, zoom 1x/2x/Fit and window resize,
-landscape rotation and touch, Tap center, the Battery Wi-Fi preset, Console
-pause/wrap/clear, Save screen PNG sizes, card pick and first Reset chip,
-and a second Reset chip with the card mounted.
+load and default zoom, Start and the LCD, the stage and touch point
+readouts, zoom 1x/2x/Fit and window resize, landscape rotation and touch,
+Tap center, the Battery Wi-Fi preset, Console pause/wrap/clear, Save screen
+PNG sizes, card pick and first Reset chip, a second Reset chip, and
+Restart + ready with the card mounted.
 
 ```sh
 python tools/es3c28p-web/check.py
@@ -126,8 +133,9 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
 ## Manual check list for M1
 
 1. Click **Start**. The status pill goes to `running` with a green dot,
-   Display and Touch show `Ready.`, and the six cards fill in, including
-   Storage.
+   Display and Touch show `Ready.`, the six cards fill in, including
+   Storage, and the stage pill shows `ready`. The panel pill shows `-`.
+   **Restart + ready** turns on.
 2. The LCD shows the test screen and redraws it every 2 s. The log shows
    `SCREEN: 1/1 <file>` lines and the firmware lines with colours: `STAGE:`
    green (`STAGE: ready` bold), `TOUCH:` blue, `SD:` purple, `BATTERY:`
@@ -147,7 +155,7 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
 7. Battery: click **Battery 3.6 V**. Rest shows `3.60 V (3600 mV)` and the
    readback follows the new voltage.
 8. Touch: click **Tap center**. The log shows `TOUCH: x=120 y=160` and
-   `TOUCH: released`.
+   `TOUCH: released`. The panel pill shows `120,160`.
 9. Storage: click **Pick card image**, choose a FAT card image, and read
    the note. Click **Reset chip**. The log shows `chip reset`, then
    `SD: mounted <n> MiB` and `SD: file <name>`; the note shows
@@ -159,11 +167,13 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
     **Save...** downloads the UART log as `es3c28p-uart-<time>.log`.
 12. Tap the LCD. The test screen redraws at once, the log shows
     `TOUCH:` and `SCREEN:` lines, and the Touch wire lights up. Drag also
-    prints `TOUCH:` lines.
+    prints `TOUCH:` lines. The panel pill follows the pointer in panel
+    pixels and shows `-` after the pointer leaves the screen.
 13. Click **Rotate to landscape**. The picture turns 90 degrees anticlockwise
     and the white body becomes 320 x 240. The button reads **Back to
-    portrait**. Tap the top-left corner: the panel reports x=239 y=0. Click
-    **Back to portrait** to return to portrait.
+    portrait**. Tap the top-left corner: the panel reports x=239 y=0 and the
+    panel pill shows `239,0`. Click **Back to portrait** to return to
+    portrait.
 14. Click **2x**. The screen grows to 480 x 640 (640 x 480 in landscape) and
     stays sharp. Click **1x** to return to 240 x 320. Click **Fit** and
     resize the window: the screen stays inside the window in both
@@ -175,6 +185,12 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
     The status stays `running`, the log shows `chip reset`, `SD: mounted`,
     and `SD: file`, and no `SDMMC host already has an SD card` line appears.
     **Save card image** still downloads the card image.
+16. With the picked card still mounted, click **Restart + ready**. The log
+    shows `chip reset`, `restart + ready: waiting for STAGE: ready`, then
+    `restart + ready: STAGE: ready`. The stage pill shows `ready`, the status
+    stays `running`, the card stays mounted, and no timeout line appears.
+    Without a ready line within 15 s, the log shows
+    `restart + ready: timed out waiting for STAGE: ready`.
 
 Without a picked card image, the firmware prints `SD: no card (...)` and
 continues. The page does not bundle or make a card image.
@@ -184,9 +200,9 @@ continues. The page does not bundle or make a card image.
 M1 adds the Battery panel with load-drop controls and samples, the LED
 swatch, Listen-only audio with microphone status (enabled and muted), the
 SD card picker and Save card image, Save screen PNG, log colour, wrap,
-pause, clear and save, Tap center, Battery 3.6 V, Reset chip, and zoom
-controls (Fit, 1x, 2x). Microphone input or a test tone, and a Wi-Fi relay
-are not in this version.
+pause, clear and save, Tap center, Battery 3.6 V, Reset chip, Restart +
+ready, top bar stage and panel readouts, and zoom controls (Fit, 1x, 2x).
+Microphone input or a test tone, and a Wi-Fi relay are not in this version.
 
 ## Files
 

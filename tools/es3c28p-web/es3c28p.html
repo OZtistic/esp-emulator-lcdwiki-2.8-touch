@@ -10,7 +10,10 @@
   <div class="tag">ESP32-S3 firmware, unchanged, running in this tab</div>
   <button class="btn" id="start" title="Start the firmware and the five virtual parts">Start</button>
   <button class="btn" id="restart" disabled title="Reset the chip, like a power-on reset">Reset chip</button>
+  <button class="btn" id="restart-ready" disabled title="Restart the chip and wait for the STAGE: ready line (15 s timeout)">Restart + ready</button>
   <span class="pill" title="Current demo state"><i class="dot" id="status-dot"></i><b id="status">idle</b></span>
+  <span class="pill" title="Last STAGE value from the firmware, for example ready">stage <b id="stage-readout">-</b></span>
+  <span class="pill" title="Last touch point on the panel, in panel pixels (240 x 320)">panel <b id="touch-readout">-</b></span>
   <span class="pill" title="Frames per second drawn on the screen">screen <b id="fps">–</b></span>
 </header>
 
