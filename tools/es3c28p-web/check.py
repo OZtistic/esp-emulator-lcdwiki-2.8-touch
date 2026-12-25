@@ -520,6 +520,8 @@ def run_checks(cdp, card_path):
           return fresh.includes("TOUCH: x=239 y=0") && fresh.includes("TOUCH: released");
         }})()""", "landscape touch", 5)
         require(js_state(cdp)["touch"] == "239,0", f"touch point pill is {js_state(cdp)['touch']}")
+        evaluate(cdp, "document.getElementById('screen').dispatchEvent(new PointerEvent('pointerleave'))")
+        require(js_state(cdp)["touch"] == "-", f"touch point pill after leave is {js_state(cdp)['touch']}")
         click("rotate")
         wait_state(lambda s: not s["landscape"] and s["rect"] == [240, 320], "portrait again")
 

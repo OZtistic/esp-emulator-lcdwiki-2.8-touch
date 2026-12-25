@@ -478,11 +478,6 @@ $("sd-save").onclick = () => {
 let readyTimer = null;
 let waitingForReady = false;
 
-function isReadyLine(line) {
-  const t = line.trim();
-  return t.startsWith("STAGE:") && t.slice(6).trim() === "ready";
-}
-
 function restartChip() {
   if (sdCard) {
     if (sdAttached) {
@@ -503,6 +498,7 @@ function waitForReady() {
   waitingForReady = true;
   put("restart + ready: waiting for STAGE: ready", "dim");
   readyTimer = setTimeout(() => {
+    readyTimer = null;
     if (!waitingForReady) return;
     waitingForReady = false;
     put("restart + ready: timed out waiting for STAGE: ready");
@@ -616,8 +612,9 @@ $("start").onclick = async () => {
         if (!line) continue;
         put(line);
         if (line.startsWith("STAGE:")) {
-          $("stage-readout").textContent = line.slice(6).trim();
-          if (waitingForReady && isReadyLine(line)) {
+          const stage = line.slice(6).trim();
+          $("stage-readout").textContent = stage || "-";
+          if (waitingForReady && stage === "ready") {
             waitingForReady = false;
             clearTimeout(readyTimer);
             readyTimer = null;

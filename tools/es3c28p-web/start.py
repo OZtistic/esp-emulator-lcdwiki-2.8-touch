@@ -116,11 +116,12 @@ def stop_server(server):
     try:
         server.terminate()
         server.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        server.kill()
-        server.wait()
-    except OSError:
-        pass
+    except Exception:
+        try:
+            server.kill()
+            server.wait(timeout=5)
+        except Exception:
+            pass
 
 
 def stop_signal(signum, frame):
@@ -175,7 +176,8 @@ def main():
                 raise RuntimeError(f"serve.py stopped early with code {server.returncode}")
             time.sleep(0.3)
     except KeyboardInterrupt:
-        print("\nStopping the local server.", flush=True)
+        if server is not None:
+            print("\nStopping the local server.", flush=True)
         return 0
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
