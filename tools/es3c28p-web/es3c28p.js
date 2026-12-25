@@ -389,10 +389,18 @@ function batteryState(v) {
 
 function debounce(fn, ms) {
   let timer;
-  return () => {
+  const run = () => {
     clearTimeout(timer);
-    timer = setTimeout(fn, ms);
+    timer = setTimeout(() => {
+      timer = 0;
+      if (send) fn();
+    }, ms);
   };
+  run.cancel = () => {
+    clearTimeout(timer);
+    timer = 0;
+  };
+  return run;
 }
 const sendVoltage = debounce(() => {
   send("battery", `set:voltage=${(Number(batteryRest.value) / 1000).toFixed(2)}`);
@@ -612,9 +620,10 @@ function waitForReady() {
 
 function tapPoint(x, y) {
   if (!send) return;
+  const myRun = runId;
   $("touch-readout").textContent = `${x},${y}`;
   send("touch", `down:${x},${y}`);
-  setTimeout(() => { if (send) send("touch", "up"); }, 80);
+  setTimeout(() => { if (send && myRun === runId) send("touch", "up"); }, 80);
 }
 
 $("tap-center").onclick = () => tapPoint(120, 160);
@@ -698,9 +707,9 @@ canvas.addEventListener("pointercancel", lift);
 
 // --- stop: back to the resting state, ready for the next Start ----------------
 
-const REST_DISABLED = ["restart", "restart-ready", "tap-center", "battery-36", "listen", "sd-pick",
-  "sd-test", "sd-save", "save-png", "mic-mute", "battery-rest", "battery-idle", "battery-wifi",
-  "battery-load", "battery-res"];
+const RUN_CONTROLS = ["restart", "restart-ready", "tap-center", "battery-36", "listen", "sd-pick",
+  "sd-test", "battery-rest", "battery-idle", "battery-wifi", "battery-load", "battery-res"];
+const REST_DISABLED = [...RUN_CONTROLS, "sd-save", "save-png", "mic-mute"];
 
 function resetControls() {
   for (const id of REST_DISABLED) $(id).disabled = true;
@@ -750,6 +759,9 @@ function stopRun() {
   clearTimeout(readyTimer);
   readyTimer = null;
   waitingForReady = false;
+  sendVoltage.cancel();
+  sendLoad.cancel();
+  sendRes.cancel();
   stopListening();
   if (pump) {
     try { pump.stop(); } catch { /* the loop may have stopped by itself */ }
@@ -758,7 +770,6 @@ function stopRun() {
   if (parts) {
     for (const p of Object.values(parts)) {
       try { p.chan.port1.close(); } catch { /* already closed */ }
-      try { p.chan.port2.close(); } catch { /* already closed */ }
       try { p.worker.terminate(); } catch { /* already stopped */ }
     }
     parts = null;
@@ -771,6 +782,9 @@ function stopRun() {
   send = null;
   rendering = false;
   down = false;
+  restHeld = false;
+  keyPoint.x = 120;
+  keyPoint.y = 160;
   for (const name of Object.keys(wires)) wires[name].classList.remove("on");
   for (const name of Object.keys(pulses)) clearTimeout(pulses[name]);
   ctx.fillStyle = "#000000";
@@ -894,7 +908,12 @@ async function startRun() {
         }
         if (line.startsWith("SD:")) { pulse("sd"); sdLine(line); }
       }
-    }, (e) => fail(String((e && e.message) || e)));
+    }, (e) => {
+      if (myRun !== runId) return;
+      stopRun();
+      fail(String((e && e.message) || e));
+    });
+    if (myRun !== runId) return;
 
     running = true;
     document.body.classList.add("running");
@@ -903,10 +922,7 @@ async function startRun() {
     startButton.textContent = "Stop";
     startButton.title = "Stop the firmware and the five virtual parts";
 
-    for (const id of ["restart", "restart-ready", "tap-center", "battery-36", "listen", "sd-pick", "sd-test", "battery-rest",
-                      "battery-idle", "battery-wifi", "battery-load", "battery-res"]) {
-      $(id).disabled = false;
-    }
+    for (const id of RUN_CONTROLS) $(id).disabled = false;
 
     // --- the picture, and the numbers ---------------------------------------------
 

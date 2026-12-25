@@ -804,9 +804,23 @@ def run_checks(cdp, card_path):
         state = js_state(cdp)
         require(state["startLabel"] == "Stop" and not state["startDisabled"],
                 f"Start button while running is {state['startLabel']} / disabled {state['startDisabled']}")
+        evaluate(cdp, """(() => {
+          window.__errs = [];
+          window.addEventListener("error", (e) => window.__errs.push(String(e.message)));
+        })()""")
+        # A tap and a battery change start short timers: Stop must cancel them.
+        click("tap-center")
+        evaluate(cdp, """(() => {
+          const r = document.getElementById("battery-rest");
+          r.value = "3600";
+          r.dispatchEvent(new Event("input", {bubbles: true}));
+        })()""")
         click("start")
         stopped = wait_state(lambda s: s["status"] == "idle" and not s["runningClass"]
                              and s["startLabel"] == "Start", "stopped state")
+        time.sleep(0.4)
+        errs = evaluate(cdp, "window.__errs")
+        require(errs == [], f"errors after Stop with pending timers: {errs}")
         require(stopped["dot"] == "dot", f"stopped dot is {stopped['dot']}")
         require(stopped["stage"] == "-" and stopped["touch"] == "-",
                 f"stopped readouts are {stopped['stage']} / {stopped['touch']}")
@@ -830,6 +844,7 @@ def run_checks(cdp, card_path):
             displayNote: $("display-note").textContent,
             touchNote: $("touch-note").textContent,
             stageNote: $("stage-readout").textContent,
+            restVal: $("rest-val").textContent,
           };
         })()""")
         require(rest["enabled"] == [], f"controls still enabled after Stop: {rest['enabled']}")
@@ -840,6 +855,7 @@ def run_checks(cdp, card_path):
         require(rest["fps"] == "–", f"fps after Stop is {rest['fps']}")
         require(rest["stageNote"] == "-", f"stage pill after Stop is {rest['stageNote']}")
         require(rest["sdNote"].startswith("No card."), f"storage note after Stop is {rest['sdNote']}")
+        require(rest["restVal"] == "Rest: 3.70 V (3700 mV)", f"rest readout after Stop is {rest['restVal']}")
         log = js_log(cdp)
         require(log["last"] == "stopped", f"last log line after Stop is {log['last']!r}")
         before = log["count"]
@@ -859,6 +875,15 @@ def run_checks(cdp, card_path):
         require(again["startLabel"] == "Stop" and not again["startDisabled"],
                 f"Start button after second Start is {again['startLabel']} / disabled {again['startDisabled']}")
         require(again["stage"] == "ready", f"stage pill after second Start is {again['stage']}")
+        # Stop a second time: the cleanup must work on every cycle.
+        click("start")
+        final = wait_state(lambda s: s["status"] == "idle" and not s["runningClass"]
+                           and s["startLabel"] == "Start", "second stop")
+        require(final["dot"] == "dot", f"second Stop dot is {final['dot']}")
+        require(js_log(cdp)["last"] == "stopped", "second Stop did not log stopped")
+        time.sleep(0.4)
+        errs = evaluate(cdp, "window.__errs")
+        require(errs == [], f"errors after second Stop: {errs}")
 
     check("page loaded with default 1x zoom", page_loaded)
     check("Start runs the firmware and draws the LCD", start_runs)
