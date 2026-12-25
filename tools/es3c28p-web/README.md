@@ -57,7 +57,9 @@ After Start, the values and controls appear. Every control has a tooltip
 that says what it does.
 
 At narrow widths, below 1230 px, the board goes on top and the cards sit
-under it in two columns.
+under it in two columns. When 1x, 2x, or landscape is wider than the
+window, the stage scrolls sideways so every pixel is reachable. Fit keeps
+the board inside the window.
 
 ## Stage the assets
 
@@ -118,7 +120,8 @@ and the correct MIME type for `.wasm` files.
 controls, and prints `PASS` or `FAIL` for each check. It starts `serve.py`
 and makes a temporary 4 MiB test card image by itself. It checks the page
 load and default zoom, Start and the LCD, the stage and touch point
-readouts, zoom 1x/2x/Fit and window resize, landscape rotation and touch,
+readouts, zoom 1x/2x/Fit and window resize, narrow-window horizontal
+scrolling, landscape rotation and touch,
 Tap center, the Battery Wi-Fi preset, Console pause/wrap/clear, Save screen
 PNG sizes, Create test card mount and save, card pick with Save off until
 Reset chip, bad image rejection, a second Reset chip, and Restart + ready
@@ -191,8 +194,10 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
     resize the window: the screen stays inside the window in both
     orientations. Open and close **Console** with **Fit** on: the screen
     rescales. The panel pill and the 1x and 2x tooltips show the current
-    panel size. **Save screen PNG** still saves a 240 x 320 PNG
-    (320 x 240 in landscape).
+    panel size. At narrow widths, such as 446 px, **2x** (480 x 640) and
+    landscape **2x** (640 x 480) scroll sideways inside the stage, and
+    **Fit** still fits inside the window. **Save screen PNG** still saves a
+    240 x 320 PNG (320 x 240 in landscape).
 16. With the picked card still mounted, click **Reset chip** a second time.
     The status stays `running`, the log shows `chip reset`, `SD: mounted`,
     and `SD: file`, and no `SDMMC host already has an SD card` line appears.
@@ -216,8 +221,8 @@ SD card picker, Create test card, clear mounted/selected card state, and Save
 card image, Save screen PNG, log colour, wrap, pause, clear and save, Tap
 center, Battery 3.6 V, Reset chip,
 Restart + ready, top bar stage and panel readouts, and zoom controls (Fit,
-1x, 2x). Microphone input or a test tone, and a Wi-Fi relay are not in this
-version.
+1x, 2x, with sideways scrolling on narrow windows). Microphone input or a
+test tone, and a Wi-Fi relay are not in this version.
 
 ## Files
 

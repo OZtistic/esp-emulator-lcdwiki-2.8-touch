@@ -293,7 +293,8 @@ def js_state(cdp):
       const $ = (id) => document.getElementById(id);
       const c = $("screen");
       const r = c.getBoundingClientRect();
-      const stage = $("stage").getBoundingClientRect();
+      const stageEl = $("stage");
+      const stage = stageEl.getBoundingClientRect();
       const header = document.querySelector("header");
       const pressed = (id) => $(id).getAttribute("aria-pressed");
       return {
@@ -302,6 +303,7 @@ def js_state(cdp):
         stage: $("stage-readout").textContent,
         touch: $("touch-readout").textContent,
         headFits: header.scrollWidth <= header.clientWidth,
+        stageScroll: [stageEl.clientWidth, stageEl.scrollWidth, stageEl.scrollLeft],
         panel: $("panel-size").textContent,
         glass: [$("glass").offsetWidth, $("glass").offsetHeight],
         rect: [Math.round(r.width), Math.round(r.height)],
@@ -528,6 +530,54 @@ def run_checks(cdp, card_path):
         click("rotate")
         wait_state(lambda s: not s["landscape"] and s["rect"] == [240, 320], "portrait again")
 
+    def narrow_scroll():
+        cdp.call("Emulation.setDeviceMetricsOverride", {"width": 446, "height": 700, "deviceScaleFactor": 1, "mobile": False})
+        wait_state(lambda s: s["win"] == [446, 700], "446 px window")
+        click("zoom-2x")
+        state = wait_state(lambda s: s["rect"] == [480, 640], "narrow 2x zoom")
+        require(state["stageScroll"][1] > state["stageScroll"][0],
+                f"2x has no horizontal scroll at 446 px: {state['stageScroll']}")
+        edges = evaluate(cdp, """(() => {
+          const stage = document.getElementById("stage");
+          const screen = document.getElementById("screen");
+          const sr = stage.getBoundingClientRect();
+          stage.scrollLeft = 0;
+          const leftOk = screen.getBoundingClientRect().left >= sr.left - 1;
+          stage.scrollLeft = stage.scrollWidth;
+          const rightOk = screen.getBoundingClientRect().right <= sr.right + 1;
+          stage.scrollLeft = 0;
+          return {leftOk, rightOk};
+        })()""")
+        require(edges["leftOk"] and edges["rightOk"], f"2x screen is clipped at 446 px: {edges}")
+        click("zoom-1x")
+        wait_state(lambda s: s["rect"] == [240, 320], "narrow 1x zoom")
+        click("rotate")
+        wait_state(lambda s: s["landscape"] and s["rect"] == [320, 240], "narrow landscape")
+        click("zoom-2x")
+        state = wait_state(lambda s: s["rect"] == [640, 480], "narrow landscape 2x")
+        require(state["stageScroll"][1] > state["stageScroll"][0],
+                f"landscape 2x has no horizontal scroll at 446 px: {state['stageScroll']}")
+        edges = evaluate(cdp, """(() => {
+          const stage = document.getElementById("stage");
+          const screen = document.getElementById("screen");
+          const sr = stage.getBoundingClientRect();
+          stage.scrollLeft = 0;
+          const leftOk = screen.getBoundingClientRect().left >= sr.left - 1;
+          stage.scrollLeft = stage.scrollWidth;
+          const rightOk = screen.getBoundingClientRect().right <= sr.right + 1;
+          stage.scrollLeft = 0;
+          return {leftOk, rightOk};
+        })()""")
+        require(edges["leftOk"] and edges["rightOk"], f"landscape 2x screen is clipped at 446 px: {edges}")
+        click("zoom-fit")
+        fit = wait_state(lambda s: s["pressed"]["fit"] == "true" and s["inside"], "narrow Fit")
+        require(fit["stageScroll"][1] <= fit["stageScroll"][0], f"Fit still scrolls at 446 px: {fit['stageScroll']}")
+        click("zoom-1x")
+        click("rotate")
+        wait_state(lambda s: not s["landscape"] and s["rect"] == [240, 320], "portrait after narrow check")
+        cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1300, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        wait_state(lambda s: s["win"] == [1300, 800], "restore 1300 px window")
+
     def touch_center():
         before = js_log(cdp)["count"]
         click("tap-center")
@@ -681,6 +731,7 @@ def run_checks(cdp, card_path):
     check("Start runs the firmware and draws the LCD", start_runs)
     check("zoom 2x, 1x, Fit, and window resize", zoom_portrait)
     check("landscape rotation, zoom, and top-left tap", landscape_zoom)
+    check("narrow window scrolls 2x and landscape views", narrow_scroll)
     check("Tap center sends touch", touch_center)
     check("Battery Wi-Fi TX preset updates readback", battery_preset)
     check("Console pause, wrap, and clear", console_controls)

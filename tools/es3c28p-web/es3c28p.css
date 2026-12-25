@@ -32,7 +32,8 @@ header { display: flex; align-items: center; gap: 16px; padding: 10px 20px; whit
 
 /* --- the stage: the device in the middle, what is wired to it around -------- */
 #stage { position: relative; flex: 1; display: grid; gap: 0 64px; padding: 26px 20px 18px;
-         grid-template-columns: 292px auto 292px; justify-content: center; align-items: center; }
+         grid-template-columns: 292px auto 292px; justify-content: center; align-items: center;
+         overflow-x: auto; }
 .col { display: flex; flex-direction: column; gap: 12px; position: relative; z-index: 1; }
 #wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #wires path { fill: none; stroke: var(--line); stroke-width: 1.5; }
@@ -93,7 +94,7 @@ input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }
 #log .battery { color: #ff9d5c; }
 
 @media (max-width: 1230px) {
-  #stage { grid-template-columns: 1fr 1fr; gap: 14px; }
-  #device { grid-column: 1 / -1; order: -1; }
+  #stage { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; justify-content: start; }
+  #device { grid-column: 1 / -1; order: -1; justify-self: start; width: max-content; max-width: none; margin-inline: auto; }
   #wires { display: none; }
 }
