@@ -100,7 +100,7 @@ try {
         Copy-Item $src $dst
     }
 
-    foreach ($file in @('es3c28p.html', 'es3c28p.js', 'es3c28p.css', 'serve.py')) {
+    foreach ($file in @('index.html', 'es3c28p.html', 'es3c28p.js', 'es3c28p.css', 'serve.py')) {
         Copy-Item (Join-Path $WebDir $file) (Join-Path $Stage $file)
     }
     Copy-Item (Join-Path $ForkRoot 'examples/boards/lcdwiki_es3c28p/board.json') (Join-Path $Stage 'board.json')

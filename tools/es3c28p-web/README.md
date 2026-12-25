@@ -89,6 +89,7 @@ python serve.py 8080
 ```
 
 Open <http://127.0.0.1:8080/es3c28p.html> in a browser and click **Start**.
+The site root `/` also opens the page through `index.html` and a redirect.
 The server listens on `127.0.0.1` only. It sends `Cache-Control: no-store`
 and the correct MIME type for `.wasm` files.
 
@@ -148,6 +149,7 @@ this version.
 ## Files
 
 - `es3c28p.html`, `es3c28p.js`, `es3c28p.css`: the page and logic.
+- `index.html`: a small redirect from the site root to `es3c28p.html`.
 - `stage.ps1`: builds or finds the inputs and creates the staged folder.
 - `serve.py`: local no-cache static server on `127.0.0.1`.
 - `README.md`: this file.
