@@ -111,6 +111,12 @@ try {
         Copy-Item $wasm (Join-Path $Stage "$name.wasm")
     }
 
+    $indexPage = Join-Path $Stage 'index.html'
+    if (-not (Test-Path $indexPage)) { throw 'staged folder has no index.html' }
+    if (-not (Select-String -Path $indexPage -Pattern 'es3c28p.html' -SimpleMatch -Quiet)) {
+        throw 'staged index.html does not point to es3c28p.html'
+    }
+
     Write-Host "Staged in $Stage"
     Write-Host "Run: python serve.py 8080 (in the staged folder)"
     Write-Host "Open: http://127.0.0.1:8080/es3c28p.html"
