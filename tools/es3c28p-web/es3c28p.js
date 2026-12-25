@@ -131,6 +131,58 @@ const [W, H] = [canvas.width, canvas.height];
 ctx.fillRect(0, 0, W, H);
 let frames = 0;
 let landscape = false;
+const ZOOM_MODES = ["fit", "1x", "2x"];
+let zoomMode = "1x";
+const panelSize = () => (landscape ? [320, 240] : [240, 320]);
+
+/** Largest scale that keeps the screen inside the stage and the window. */
+function fitScale(pw, ph) {
+  const stage = $("stage");
+  const style = getComputedStyle(stage);
+  const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+  const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  const gap = parseFloat(style.columnGap) || 0;
+  const narrow = window.matchMedia("(max-width: 1230px)").matches;
+  const availW = narrow
+    ? stage.clientWidth - padX
+    : stage.clientWidth - padX - $("left").offsetWidth - $("right").offsetWidth - gap * 2;
+  const headerH = document.querySelector("header").getBoundingClientRect().height;
+  const consoleEl = $("console");
+  const consoleH = consoleEl.open
+    ? consoleEl.getBoundingClientRect().height
+    : consoleEl.querySelector("summary").getBoundingClientRect().height;
+  const underH = $("under").getBoundingClientRect().height;
+  const hintH = $("hint").getBoundingClientRect().height;
+  const bodyExtra = 28; // 13 px padding and 1 px border on each side of the white body
+  const availH = window.innerHeight - headerH - consoleH - padY - underH - hintH - 24 - bodyExtra;
+  return Math.min((availW - bodyExtra) / pw, availH / ph);
+}
+
+function applyZoom() {
+  const [pw, ph] = panelSize();
+  const scale = zoomMode === "fit"
+    ? Math.max(0.25, Math.min(4, fitScale(pw, ph)))
+    : zoomMode === "2x" ? 2 : 1;
+  $("device").style.setProperty("--zoom", String(scale));
+  $("panel-size").textContent = `${pw} × ${ph}`;
+  $("zoom-1x").title = `Show the screen at 1x (${pw} × ${ph})`;
+  $("zoom-2x").title = `Show the screen at 2x (${pw * 2} × ${ph * 2})`;
+  for (const mode of ZOOM_MODES) {
+    const button = $(`zoom-${mode}`);
+    button.classList.toggle("on", zoomMode === mode);
+    button.setAttribute("aria-pressed", String(zoomMode === mode));
+  }
+}
+
+for (const mode of ZOOM_MODES) {
+  $(`zoom-${mode}`).onclick = () => {
+    zoomMode = mode;
+    applyZoom();
+  };
+}
+window.addEventListener("resize", () => { if (zoomMode === "fit") applyZoom(); });
+$("console").addEventListener("toggle", () => { if (zoomMode === "fit") applyZoom(); });
+applyZoom();
 
 /** What the panel handed out: first row, row count, width, height as 16-bit words, then rows of RGBA. */
 function draw(bytes) {
@@ -153,6 +205,7 @@ $("rotate").onclick = () => {
   button.title = landscape
     ? "Turn the picture 90 degrees clockwise back to portrait (240 × 320)"
     : "Turn the picture 90 degrees anticlockwise to landscape (320 × 240)";
+  applyZoom();
 };
 
 $("save-png").onclick = () => {
@@ -360,6 +413,7 @@ batteryRes.addEventListener("input", () => {
 // --- SD card: pick an image, save it, read the firmware's report --------------
 
 let sdCard = null;
+let sdAttached = false;
 const sd = { mount: false, size: "", files: [], note: "" };
 function renderSd() {
   if (sd.mount) {
@@ -434,8 +488,13 @@ $("battery-36").onclick = () => {
 $("restart").onclick = () => {
   try {
     if (sdCard) {
+      if (sdAttached) {
+        emu.sd_eject();
+        sdAttached = false;
+      }
       const slot = board.devices?.sd?.slot ?? 1;
       emu.sd_attach(new Uint8Array(sdCard.bytes), `slot=${slot}`);
+      sdAttached = true;
     }
     emu.restart();
     send("display", "redraw");

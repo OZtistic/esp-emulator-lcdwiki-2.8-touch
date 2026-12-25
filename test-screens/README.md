@@ -6,7 +6,7 @@ the top black box and `TELEVISION` in the bottom black box. The 4:3 pattern
 is drawn at 768 x 576 from the Wikimedia Commons PM5544 SVG, with the station
 text added. The outer checker border is cropped off, then the pattern is
 rotated 90 degrees clockwise and scaled to fill the 240 x 320 portrait
-screen. This folder is in git so the Pages workflow can build the firmware
+screen. This folder is in git so the local firmware build can use the
 image.
 
 Show it on the emulated LCD from the fork root:

@@ -18,8 +18,11 @@ parts:
 - Top bar: `ESP-ES3C28P` brand, a tag line, the **Start** and **Reset chip**
   buttons, a status pill, and a screen pill in frames per second.
 - Stage: the board in the middle, with the 240 x 320 LCD in a white body.
-  Click or drag on the LCD to touch. Under the LCD is the panel pill and a
-  **Rotate to landscape** button: it turns the picture 90 degrees
+  Click or drag on the LCD to touch. Under the LCD are the panel pill, the
+  **Fit**, **1x**, and **2x** zoom buttons, and a **Rotate to landscape**
+  button. **1x** shows 240 x 320, **2x** shows 480 x 640, and **Fit** scales
+  the screen to stay inside the window; the sizes swap in landscape.
+  The rotate button turns the picture 90 degrees
   anticlockwise into a 320 x 240 landscape body and the button changes to
   **Back to portrait**. A second click turns it back to portrait. Touch and
   **Save screen PNG** follow the shown orientation. Part cards sit around
@@ -69,17 +72,13 @@ page. Use `-ReleaseArchive <path>` to select another archive file.
 
 The staged `www/` folder is ignored by git. Do not commit it.
 
-## Publish to GitHub Pages
+## Hosting
 
-The workflow `.github/workflows/es3c28p-pages.yml` publishes this page when
-`main` changes in `tools/es3c28p-web/` or its inputs. It can also be run by
-hand from the Actions tab.
-
-The job builds the demo firmware in the `espressif/idf:v6.1.1` container and
-builds the five part `.wasm` files. Then it runs `stage.ps1`, removes
-`serve.py`, and uploads the staged `www/` folder as the Pages artifact.
-Built `.bin` and `.wasm` files stay out of git. The test screen PNG in
-`test-screens/` is in git because the firmware build needs it.
+This app runs locally only. GitHub Actions and GitHub Pages are off for
+this fork. The fork has no ES3C28P Pages workflow. Build and serve the page
+on this computer with `stage.ps1` and `serve.py`. Built `.bin` and `.wasm`
+files stay out of git. The test screen PNG in `test-screens/` is in git
+because the local firmware build needs it.
 
 ## Run locally
 
@@ -96,7 +95,8 @@ and the correct MIME type for `.wasm` files.
 ## Manual check list for M1
 
 1. Click **Start**. The status pill goes to `running` with a green dot,
-   Display and Touch show `Ready.`, and the five cards fill in.
+   Display and Touch show `Ready.`, and the six cards fill in, including
+   Storage.
 2. The LCD shows the test screen and redraws it every 2 s. The log shows
    `SCREEN: 1/1 <file>` lines and the firmware lines with colours: `STAGE:`
    green (`STAGE: ready` bold), `TOUCH:` blue, `SD:` purple, `BATTERY:`
@@ -133,6 +133,17 @@ and the correct MIME type for `.wasm` files.
     and the white body becomes 320 x 240. The button reads **Back to
     portrait**. Tap the top-left corner: the panel reports x=239 y=0. Click
     **Back to portrait** to return to portrait.
+14. Click **2x**. The screen grows to 480 x 640 (640 x 480 in landscape) and
+    stays sharp. Click **1x** to return to 240 x 320. Click **Fit** and
+    resize the window: the screen stays inside the window in both
+    orientations. Open and close **Console** with **Fit** on: the screen
+    rescales. The panel pill and the 1x and 2x tooltips show the current
+    panel size. **Save screen PNG** still saves a 240 x 320 PNG
+    (320 x 240 in landscape).
+15. With the picked card still mounted, click **Reset chip** a second time.
+    The status stays `running`, the log shows `chip reset`, `SD: mounted`,
+    and `SD: file`, and no `SDMMC host already has an SD card` line appears.
+    **Save card image** still downloads the card image.
 
 Without a picked card image, the firmware prints `SD: no card (...)` and
 continues. The page does not bundle or make a card image.
@@ -142,9 +153,9 @@ continues. The page does not bundle or make a card image.
 M1 adds the Battery panel with load-drop controls and samples, the LED
 swatch, Listen-only audio with microphone status (enabled and muted), the
 SD card picker and Save card image, Save screen PNG, log colour, wrap,
-pause, clear and save, Tap center, Battery 3.6 V, and Reset chip. Zoom
-controls, microphone input or a test tone, and a Wi-Fi relay are not in
-this version.
+pause, clear and save, Tap center, Battery 3.6 V, Reset chip, and zoom
+controls (Fit, 1x, 2x). Microphone input or a test tone, and a Wi-Fi relay
+are not in this version.
 
 ## Files
 

@@ -88,7 +88,12 @@
   <div id="device">
     <div id="body"><div id="glass"><canvas id="screen" width="240" height="320" title="Click or drag on the screen to touch the panel (native 240 x 320 pixels)"></canvas></div></div>
     <div id="under">
-      <span class="pill">panel <b>240 × 320</b></span>
+      <span class="pill">panel <b id="panel-size">240 × 320</b></span>
+      <span class="zoom" role="group" aria-label="Zoom">
+        <button class="btn small" id="zoom-fit" title="Fit the screen to the window" aria-pressed="false">Fit</button>
+        <button class="btn small on" id="zoom-1x" title="Show the screen at 1x (240 × 320)" aria-pressed="true">1x</button>
+        <button class="btn small" id="zoom-2x" title="Show the screen at 2x (480 × 640)" aria-pressed="false">2x</button>
+      </span>
       <button class="btn small" id="rotate" title="Turn the picture 90 degrees anticlockwise to landscape (320 × 240)" aria-pressed="false">Rotate to landscape</button>
     </div>
     <div id="hint">Click or drag on the screen to touch.</div>
