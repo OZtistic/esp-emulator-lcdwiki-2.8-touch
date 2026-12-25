@@ -47,7 +47,8 @@ parts:
   - Display: **Save screen PNG** button.
   - Touch: **Tap center** button.
   - Storage: **Pick card image**, **Create test card**, and **Save card
-    image** buttons, with the mount report.
+    image** buttons, with the mount report and mounted card name. **Save
+    card image** is off while a new card waits for **Reset chip**.
 - Console at the bottom: the UART log, with the last line in the header and
   a bar for **Wrap**, **Pause log**, **Clear**, and **Save...**.
 
@@ -119,8 +120,9 @@ and makes a temporary 4 MiB test card image by itself. It checks the page
 load and default zoom, Start and the LCD, the stage and touch point
 readouts, zoom 1x/2x/Fit and window resize, landscape rotation and touch,
 Tap center, the Battery Wi-Fi preset, Console pause/wrap/clear, Save screen
-PNG sizes, Create test card mount and save, card pick and first Reset chip,
-a second Reset chip, and Restart + ready with the card mounted.
+PNG sizes, Create test card mount and save, card pick with Save off until
+Reset chip, bad image rejection, a second Reset chip, and Restart + ready
+with the card mounted.
 
 ```sh
 python tools/es3c28p-web/check.py
@@ -157,13 +159,19 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
 8. Touch: click **Tap center**. The log shows `TOUCH: x=120 y=160` and
    `TOUCH: released`. The panel pill shows `120,160`.
 9. Clean machine: click **Create test card**. The note shows
-   `Test card created` and **Save card image** turns on. Click **Reset chip**.
-   The log shows `SD: mounted 4 MiB` and `hello.txt`; **Save card image**
-   downloads a 4 MiB card image.
-10. Storage: click **Pick card image**, choose a FAT card image, and read
-    the note. Click **Reset chip**. The log shows `chip reset`, then
-    `SD: mounted <n> MiB` and `SD: file <name>`; the note shows
-    `Mounted: yes`. **Save card image** downloads the card image.
+   `Mounted: no · Selected: test-card.img (not mounted)` and **Save card
+   image** stays off. Click **Reset chip**. The log shows `SD: mounted
+   4 MiB` and `hello.txt`; the note shows `Mounted: yes · test-card.img`
+   and **Save card image** turns on. Click it to download a 4 MiB card image.
+10. With the test card mounted, click **Pick card image** and choose a FAT
+    card image. The note shows `Mounted: yes · test-card.img` and
+    `Selected: card.img (not mounted)`; **Save card image** turns off.
+    Click **Reset chip**. The log shows `chip reset`, then `SD: mounted <n>
+    MiB` and `SD: file <name>`; the note shows `Mounted: yes · card.img`,
+    and **Save card image** turns on. Click it to download the new card
+    image. If you choose a non-FAT file instead, the note shows `Card image
+    looks invalid: ...`, and the mounted card and **Save card image** stay
+    the same.
 11. Click **Save screen PNG**. The browser downloads a 240 x 320 PNG of the
     screen (320 x 240 in landscape).
 12. Console: **Pause log** holds new lines; **Resume log** shows them.
@@ -204,8 +212,9 @@ bundle a card file.
 
 M1 adds the Battery panel with load-drop controls and samples, the LED
 swatch, Listen-only audio with microphone status (enabled and muted), the
-SD card picker, Create test card, and Save card image, Save screen PNG, log
-colour, wrap, pause, clear and save, Tap center, Battery 3.6 V, Reset chip,
+SD card picker, Create test card, clear mounted/selected card state, and Save
+card image, Save screen PNG, log colour, wrap, pause, clear and save, Tap
+center, Battery 3.6 V, Reset chip,
 Restart + ready, top bar stage and panel readouts, and zoom controls (Fit,
 1x, 2x). Microphone input or a test tone, and a Wi-Fi relay are not in this
 version.

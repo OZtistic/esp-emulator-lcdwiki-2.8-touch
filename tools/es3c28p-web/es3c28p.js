@@ -413,17 +413,30 @@ batteryRes.addEventListener("input", () => {
 // --- SD card: pick an image, save it, read the firmware's report --------------
 
 let sdCard = null;
-let sdAttached = false;
+let sdAttachedCard = null;
 const sd = { mount: false, size: "", files: [], note: "" };
 function renderSd() {
-  if (sd.mount) {
-    const root = sd.files.join(", ") || "(no files)";
-    $("sd-note").textContent = `Mounted: yes · ${sd.size} MiB · Root: ${root}` + (sd.note ? ` · ${sd.note}` : "");
+  const root = sd.files.join(", ") || "(no files)";
+  if (sdCard && sdAttachedCard !== sdCard) {
+    const old = sdAttachedCard && sd.mount
+      ? `Mounted: yes · ${sdAttachedCard.name} · ${sd.size} MiB · Root: ${root}`
+      : sdAttachedCard ? `Mounted: no · ${sdAttachedCard.name} attached` : "Mounted: no";
+    const action = sdAttachedCard ? "replace the mounted card" : "mount it";
+    $("sd-note").textContent = `${old} · Selected: ${sdCard.name} (not mounted). Press Reset chip to ${action}.`
+      + (sd.note ? ` · ${sd.note}` : "");
+  } else if (sd.mount) {
+    const name = sdAttachedCard?.name || "card";
+    $("sd-note").textContent = `Mounted: yes · ${name} · ${sd.size} MiB · Root: ${root}` + (sd.note ? ` · ${sd.note}` : "");
+  } else if (sdAttachedCard) {
+    $("sd-note").textContent = `Mounted: no · ${sdAttachedCard.name} attached` + (sd.note ? ` · ${sd.note}` : "");
   } else {
     $("sd-note").textContent = sd.note
       ? `Mounted: no · ${sd.note}`
-      : "No card. Pick a card image, then press Reset chip.";
+      : "No card. Pick a card image or create a test card, then press Reset chip.";
   }
+}
+function syncCardUi() {
+  $("sd-save").disabled = !(sdAttachedCard && sdAttachedCard === sdCard);
 }
 function sdLine(line) {
   const s = line.trim();
@@ -493,25 +506,43 @@ function makeTestCard() {
   return img;
 }
 
-function selectCard(bytes, note) {
-  sdCard = { bytes };
-  sd.mount = false;
-  sd.files = [];
+function cardProblem(bytes) {
+  if (bytes.length < 512) return "file is smaller than one sector";
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes[510] !== 0x55 || bytes[511] !== 0xaa) return "no boot sector signature";
+  const sectorSize = v.getUint16(11, true);
+  if (![512, 1024, 2048, 4096].includes(sectorSize)) return `invalid sector size ${sectorSize}`;
+  const clusterSize = bytes[13];
+  if (clusterSize === 0 || (clusterSize & (clusterSize - 1)) !== 0) return "invalid cluster size";
+  const sectors = v.getUint16(19, true) || v.getUint32(32, true);
+  if (!sectors) return "sector count is zero";
+  if (bytes[16] === 0) return "no FAT copies";
+  return "";
+}
+
+function selectCard(bytes, name, note) {
+  sdCard = { name, bytes };
   sd.note = note;
   renderSd();
-  $("sd-save").disabled = false;
+  syncCardUi();
 }
 
 $("sd-pick").onclick = () => $("sd-file").click();
 $("sd-test").onclick = () => {
-  selectCard(makeTestCard(), "Test card created. Press Reset chip to mount it.");
+  selectCard(makeTestCard(), "test-card.img", "Test card created");
 };
 $("sd-file").onchange = async () => {
   const file = $("sd-file").files?.[0];
   if (!file) return;
-  const bytes = await file.arrayBuffer();
+  const bytes = new Uint8Array(await file.arrayBuffer());
   $("sd-file").value = "";
-  selectCard(bytes, `${file.name} picked. Press Reset chip to mount it.`);
+  const problem = cardProblem(bytes);
+  if (problem) {
+    sd.note = `Card image looks invalid: ${problem}`;
+    renderSd();
+    return;
+  }
+  selectCard(bytes, file.name, `${file.name} picked`);
 };
 $("sd-save").onclick = () => {
   const img = emu.sd_image();
@@ -531,13 +562,19 @@ let waitingForReady = false;
 
 function restartChip() {
   if (sdCard) {
-    if (sdAttached) {
+    if (sdAttachedCard) {
       emu.sd_eject();
-      sdAttached = false;
+      sdAttachedCard = null;
     }
     const slot = board.devices?.sd?.slot ?? 1;
     emu.sd_attach(new Uint8Array(sdCard.bytes), `slot=${slot}`);
-    sdAttached = true;
+    sdAttachedCard = sdCard;
+    sd.mount = false;
+    sd.size = "";
+    sd.files = [];
+    sd.note = "";
+    renderSd();
+    syncCardUi();
   }
   emu.restart();
   send("display", "redraw");

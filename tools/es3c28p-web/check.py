@@ -399,12 +399,12 @@ def run_checks(cdp, card_path):
         log = js_log(cdp)
         return log["lines"][before:], log
 
-    def require_card_mount(fresh, log, label):
+    def require_card_mount(fresh, log, label, name):
         require("SD: mounted 4 MiB" in fresh,
                 f"{label} SD size lines are {[x for x in fresh if x.startswith('SD:')]}")
         require(any("hello.txt" in x.lower() for x in fresh if x.startswith("SD: file")),
                 f"{label} SD file line missing: {fresh}")
-        require("Mounted: yes" in log["sdNote"] and "hello.txt" in log["sdNote"].lower(),
+        require(f"Mounted: yes · {name}" in log["sdNote"] and "hello.txt" in log["sdNote"].lower(),
                 f"{label} storage note is {log['sdNote']}")
         require(not any("already has an SD card" in x for x in fresh),
                 f"{label} reported an already-attached SD card")
@@ -599,24 +599,33 @@ def run_checks(cdp, card_path):
             evaluate(cdp, "document.getElementById('sd-file').dispatchEvent(new Event('change', {bubbles: true}))")
             wait_for(cdp, """document.getElementById('sd-note').textContent.includes('picked')""", "card pick", 3)
         note = evaluate(cdp, "document.getElementById('sd-note').textContent")
-        require("card.img picked" in note and not evaluate(cdp, "document.getElementById('sd-save').disabled"), f"pick note is {note}")
+        require("Selected: card.img (not mounted)" in note and "Mounted: yes · test-card.img" in note,
+                f"pick note is {note}")
+        require(evaluate(cdp, "document.getElementById('sd-save').disabled"),
+                "Save card image stayed on for a pending replacement")
 
     def first_reset():
         before = js_log(cdp)["count"]
         click("restart")
         fresh, log = wait_reset(before)
-        require_card_mount(fresh, log, "first reset")
+        require_card_mount(fresh, log, "first reset", "card.img")
+        require(not evaluate(cdp, "document.getElementById('sd-save').disabled"),
+                "Save card image stayed off after Reset chip")
 
     def test_card():
         click("sd-test")
         wait_for(cdp, "document.getElementById('sd-note').textContent.includes('Test card created')", "test card create", 3)
         note = evaluate(cdp, "document.getElementById('sd-note').textContent")
-        require("Mounted: no" in note, f"test card note is {note}")
-        require(not evaluate(cdp, "document.getElementById('sd-save').disabled"), "Save card image stayed disabled")
+        require("Mounted: no" in note and "Selected: test-card.img (not mounted)" in note,
+                f"test card note is {note}")
+        require(evaluate(cdp, "document.getElementById('sd-save').disabled"),
+                "Save card image turned on before the test card mounted")
         before = js_log(cdp)["count"]
         click("restart")
         fresh, log = wait_reset(before)
-        require_card_mount(fresh, log, "test card")
+        require_card_mount(fresh, log, "test card", "test-card.img")
+        require(not evaluate(cdp, "document.getElementById('sd-save').disabled"),
+                "Save card image stayed off after mounting the test card")
         before_dl = evaluate(cdp, "window.__checkDownloads.length")
         click("sd-save")
         record = get_download(cdp, before_dl)
@@ -629,12 +638,26 @@ def run_checks(cdp, card_path):
         pick_card()
         first_reset()
 
+    def bad_card():
+        evaluate(cdp, """(() => {
+          const input = document.getElementById("sd-file");
+          const dt = new DataTransfer();
+          dt.items.add(new File([new Uint8Array(600)], "bad.img"));
+          input.files = dt.files;
+          input.dispatchEvent(new Event("change", {bubbles: true}));
+        })()""")
+        wait_for(cdp, "document.getElementById('sd-note').textContent.includes('looks invalid')", "bad card pick", 3)
+        note = evaluate(cdp, "document.getElementById('sd-note').textContent")
+        require("Mounted: yes · card.img" in note, f"bad pick changed the mounted card: {note}")
+        require(not evaluate(cdp, "document.getElementById('sd-save').disabled"),
+                "Save card image turned off after a bad pick")
+
     def repeated_reset():
         before = js_log(cdp)["count"]
         click("restart")
         fresh, log = wait_reset(before)
         require(log["dot"] == "dot ok", f"status dot after second reset is {log['dot']}")
-        require_card_mount(fresh, log, "second reset")
+        require_card_mount(fresh, log, "second reset", "card.img")
         before_dl = evaluate(cdp, "window.__checkDownloads.length")
         click("sd-save")
         record = get_download(cdp, before_dl)
@@ -652,7 +675,7 @@ def run_checks(cdp, card_path):
         require(not any("timed out" in x for x in fresh), f"Restart + ready timed out: {fresh}")
         require(log["stage"] == "ready", f"stage pill after Restart + ready is {log['stage']}")
         require(log["dot"] == "dot ok", f"status dot after Restart + ready is {log['dot']}")
-        require_card_mount(fresh, log, "restart + ready")
+        require_card_mount(fresh, log, "restart + ready", "card.img")
 
     check("page loaded with default 1x zoom", page_loaded)
     check("Start runs the firmware and draws the LCD", start_runs)
@@ -664,6 +687,7 @@ def run_checks(cdp, card_path):
     check("Save screen PNG keeps panel size", save_png)
     check("Create test card mounts and saves a 4 MiB card", test_card)
     check("Card pick and first Reset chip mount the card", card_mount)
+    check("Bad card image is rejected at pick time", bad_card)
     check("Second Reset chip keeps the card mounted", repeated_reset)
     check("Restart + ready quick action waits for STAGE: ready", restart_ready)
 
