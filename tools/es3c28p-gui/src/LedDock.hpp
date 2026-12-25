@@ -1,13 +1,12 @@
 #pragma once
 
-#include <QWidget>
-
+#include "CollapsibleCard.hpp"
 #include "LedState.hpp"
 
 class QLabel;
 
 // LED card: WS2812 state from the firmware: frames, pixels, and color.
-class LedDock : public QWidget {
+class LedDock : public CollapsibleCard {
     Q_OBJECT
 public:
     explicit LedDock(QWidget* parent = nullptr);

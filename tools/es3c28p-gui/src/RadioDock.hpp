@@ -1,13 +1,12 @@
 #pragma once
 
-#include <QWidget>
-
+#include "CollapsibleCard.hpp"
 #include "RadioState.hpp"
 
 class QLabel;
 
 // Wi-Fi / Bluetooth card: SoftAP details and BLE backend and state.
-class RadioDock : public QWidget {
+class RadioDock : public CollapsibleCard {
     Q_OBJECT
 public:
     explicit RadioDock(QWidget* parent = nullptr);

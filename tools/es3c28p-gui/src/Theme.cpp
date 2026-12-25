@@ -10,11 +10,16 @@ QWidget#BoardBody { background-color: qlineargradient(x1:0.22, y1:0, x2:0.78, y2
                      stop:0 #ffffff, stop:0.75 #e4e5e1);
                      border: 1px solid #c9cbc5; border-radius: 6px; }
 QWidget[card="true"] { background-color: #16181f; border: 1px solid #272b37; border-radius: 12px; }
+QToolButton#CardChevron { background: transparent; border: none; padding: 0; }
+QScrollArea#CardColumnScroll { background: transparent; border: none; }
+QScrollArea#CardColumnScroll QScrollBar:vertical { width: 0px; min-width: 0px; max-width: 0px;
+                                                   margin: 0px; border: none; background: transparent; }
 QLabel { background: transparent; }
 QLabel[brand="true"] { font-size: 15px; font-weight: 600; }
 QLabel[tag="true"] { color: #8a8fa1; }
 QLabel[cardTitle="true"] { font-size: 13px; font-weight: 600; }
 QLabel[cardSub="true"] { color: #5c6172; font-family: "Consolas"; font-size: 11px; }
+QLabel[cardSummary="true"] { color: #8a8fa1; font-size: 11px; }
 QLabel[muted="true"] { color: #8a8fa1; }
 QLabel[hint="true"] { color: #8a8fa1; font-size: 12px; }
 QLabel[pill="true"] { background-color: #1d2029; border: 1px solid #272b37; border-radius: 11px;

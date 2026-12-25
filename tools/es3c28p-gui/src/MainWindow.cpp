@@ -29,6 +29,7 @@
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSharedPointer>
@@ -44,6 +45,7 @@
 
 #include "AudioDock.hpp"
 #include "AudioState.hpp"
+#include "CollapsibleCard.hpp"
 #include "BatteryDock.hpp"
 #include "BatteryState.hpp"
 #include "LedDock.hpp"
@@ -350,7 +352,18 @@ void MainWindow::setupUi() {
     stageGrid->setVerticalSpacing(0);
     stageGrid->setColumnStretch(1, 1);
 
-    QWidget* leftColumn = new QWidget(stageArea);
+    const auto makeCardColumnScroll = [stageArea](const QString& name) {
+        QScrollArea* scroll = new QScrollArea(stageArea);
+        scroll->setObjectName(name);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        scroll->setFixedWidth(292);
+        scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+        return scroll;
+    };
+    QScrollArea* leftScroll = makeCardColumnScroll(QStringLiteral("CardColumnScroll"));
+    QWidget* leftColumn = new QWidget(leftScroll);
     QVBoxLayout* leftLayout = new QVBoxLayout(leftColumn);
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(12);
@@ -364,6 +377,7 @@ void MainWindow::setupUi() {
     leftLayout->addWidget(m_batteryDock);
     leftLayout->addWidget(m_radioDock);
     leftLayout->addStretch(1);
+    leftScroll->setWidget(leftColumn);
 
     QWidget* deviceColumn = new QWidget(stageArea);
     QVBoxLayout* deviceLayout = new QVBoxLayout(deviceColumn);
@@ -422,7 +436,8 @@ void MainWindow::setupUi() {
     deviceLayout->addWidget(hint);
     deviceLayout->addStretch(1);
 
-    QWidget* rightColumn = new QWidget(stageArea);
+    QScrollArea* rightScroll = makeCardColumnScroll(QStringLiteral("CardColumnScroll"));
+    QWidget* rightColumn = new QWidget(rightScroll);
     QVBoxLayout* rightLayout = new QVBoxLayout(rightColumn);
     rightLayout->setContentsMargins(0, 0, 0, 0);
     rightLayout->setSpacing(12);
@@ -432,65 +447,50 @@ void MainWindow::setupUi() {
                               const QString& name, const QString& titleText,
                               const QString& subText, QAction* action,
                               const QString& actionName, QLabel*& note) {
-        QWidget* card = new QWidget(rightColumn);
+        CollapsibleCard* card = new CollapsibleCard(titleText, subText, rightColumn);
         card->setObjectName(name);
-        card->setProperty("card", true);
-        card->setAttribute(Qt::WA_StyledBackground, true);
-        card->setMinimumWidth(240);
-        card->setMaximumWidth(292);
-        QVBoxLayout* layout = new QVBoxLayout(card);
-        layout->setContentsMargins(13, 11, 13, 13);
-        layout->setSpacing(8);
-        QHBoxLayout* heading = new QHBoxLayout();
-        QLabel* title = new QLabel(titleText, card);
-        title->setProperty("cardTitle", true);
-        QLabel* subtitle = new QLabel(subText, card);
-        subtitle->setProperty("cardSub", true);
-        heading->addWidget(title);
-        heading->addStretch(1);
-        heading->addWidget(subtitle);
-        layout->addLayout(heading);
         if (action) {
             QToolButton* button = new QToolButton(card);
             button->setObjectName(actionName);
             button->setDefaultAction(action);
             button->setToolButtonStyle(Qt::ToolButtonTextOnly);
             button->setFocusPolicy(Qt::NoFocus);
-            layout->addWidget(button);
+            card->bodyLayout()->addWidget(button);
         }
         note = new QLabel(tr("Press Start to run the demo."), card);
         note->setProperty("muted", true);
         note->setWordWrap(true);
-        layout->addWidget(note);
-        layout->addStretch(1);
+        card->bodyLayout()->addWidget(note);
         rightLayout->addWidget(card);
         return card;
     };
 
-    QWidget* displayCard = makeCard(
+    m_displayCard = makeCard(
         QStringLiteral("DisplayCard"), tr("Display"), tr("ILI9341 · SPI"),
         m_screenshotAction, QStringLiteral("ScreenshotButton"), m_displayNote);
-    QWidget* touchCard = makeCard(
+    m_touchCard = makeCard(
         QStringLiteral("TouchCard"), tr("Touch"), tr("FT6336G · I2C"),
         m_macroTapAction, QStringLiteral("TapCenterButton"), m_touchNote);
 
     m_sdDock = new SdCardDock(rightColumn);
     rightLayout->addWidget(m_sdDock);
     rightLayout->addStretch(1);
+    rightScroll->setWidget(rightColumn);
 
-    stageGrid->addWidget(leftColumn, 0, 0, Qt::AlignVCenter);
+    stageGrid->setRowStretch(0, 1);
+    stageGrid->addWidget(leftScroll, 0, 0);
     stageGrid->addWidget(deviceColumn, 0, 1, Qt::AlignVCenter);
-    stageGrid->addWidget(rightColumn, 0, 2, Qt::AlignVCenter);
+    stageGrid->addWidget(rightScroll, 0, 2);
 
     m_wires = new WireOverlay(stageArea, stageArea);
     m_wires->setBoard(m_boardBody);
-    m_wires->addWire(QStringLiteral("codec"), m_audioDock, true, 0.275);
-    m_wires->addWire(QStringLiteral("led"), m_ledDock, true, 0.425);
-    m_wires->addWire(QStringLiteral("battery"), m_batteryDock, true, 0.575);
-    m_wires->addWire(QStringLiteral("radio"), m_radioDock, true, 0.725);
-    m_wires->addWire(QStringLiteral("display"), displayCard, false, 0.3);
-    m_wires->addWire(QStringLiteral("touch"), touchCard, false, 0.5);
-    m_wires->addWire(QStringLiteral("sd"), m_sdDock, false, 0.7);
+    m_wires->addWire(QStringLiteral("codec"), m_audioDock, true);
+    m_wires->addWire(QStringLiteral("led"), m_ledDock, true);
+    m_wires->addWire(QStringLiteral("battery"), m_batteryDock, true);
+    m_wires->addWire(QStringLiteral("radio"), m_radioDock, true);
+    m_wires->addWire(QStringLiteral("display"), m_displayCard, false);
+    m_wires->addWire(QStringLiteral("touch"), m_touchCard, false);
+    m_wires->addWire(QStringLiteral("sd"), m_sdDock, false);
 
     // --- console ------------------------------------------------------------------
 
@@ -802,6 +802,27 @@ void MainWindow::resetRunLabels() {
     m_touchLatencyLabel->setText(tr("Touch to log: -"));
     m_pingLabel->setText(tr("Ping: -"));
     m_frameLabel->setText(tr("Frame: -"));
+    m_touchPoint.clear();
+    m_touchLatencyMs = -1.0;
+    m_frameWidth = 240;
+    m_frameHeight = 320;
+    if (m_displayCard) {
+        m_displayCard->setSummary(tr("Press Start"));
+    }
+    if (m_touchCard) {
+        m_touchCard->setSummary(tr("Press Start"));
+    }
+}
+
+void MainWindow::updateTouchSummary() {
+    if (!m_touchCard) {
+        return;
+    }
+    const QString point = m_touchPoint.isEmpty() ? tr("-") : m_touchPoint;
+    const QString latency = m_touchLatencyMs >= 0.0
+        ? tr("%1 ms").arg(m_touchLatencyMs, 0, 'f', 1)
+        : tr("- ms");
+    m_touchCard->setSummary(QStringLiteral("%1 · %2").arg(point, latency));
 }
 
 void MainWindow::clearRunState() {
@@ -1563,6 +1584,12 @@ void MainWindow::onControlConnected(bool connected) {
         if (m_touchNote) {
             m_touchNote->setText(tr("Ready. Click or drag the panel to tap."));
         }
+        m_touchPoint.clear();
+        m_touchLatencyMs = -1.0;
+        updateTouchSummary();
+        if (m_displayCard) {
+            m_displayCard->setSummary(tr("%1×%2 · no frame").arg(m_frameWidth).arg(m_frameHeight));
+        }
         m_pollTimer->start();
         requestBatteryState();
         requestLedState();
@@ -1763,6 +1790,10 @@ void MainWindow::onFrameUpdate(const FrameUpdate& update) {
     if (!hadFrame && m_canvas->hasFrame()) {
         updateActions();
     }
+    if (update.width > 0 && update.height > 0) {
+        m_frameWidth = update.width;
+        m_frameHeight = update.height;
+    }
     if (update.rowCount > 0 && m_displayNote) {
         m_displayNote->setText(tr("Ready. Drag the panel to touch the display."));
     }
@@ -1771,6 +1802,12 @@ void MainWindow::onFrameUpdate(const FrameUpdate& update) {
 void MainWindow::onFrameTiming(double ms, double decodeMs, int firstRow, int rowCount) {
     m_frameLabel->setText(
         tr("Frame: %1 ms (%2 rows)").arg(ms, 0, 'f', 1).arg(rowCount));
+    if (m_displayCard) {
+        m_displayCard->setSummary(tr("%1×%2 · frame %3 ms")
+                                     .arg(m_frameWidth)
+                                     .arg(m_frameHeight)
+                                     .arg(ms, 0, 'f', 1));
+    }
     if (m_frameCount == 0) {
         appendLogLine(
             QStringLiteral("[gui] first frame: %1 ms (decode %2 ms, %3 rows, first row %4)")
@@ -1828,6 +1865,8 @@ void MainWindow::onUartLine(const QString& line) {
         m_touchTimer.isValid() && m_touchTimer.elapsed() < 5000) {
         const double ms = double(m_touchTimer.nsecsElapsed()) / 1.0e6;
         m_touchLatencyLabel->setText(tr("Touch to log: %1 ms").arg(ms, 0, 'f', 1));
+        m_touchLatencyMs = ms;
+        updateTouchSummary();
         appendLogLine(QStringLiteral("[gui] touch to firmware log: %1 ms").arg(ms, 0, 'f', 1),
                       true);
         m_touchPending = false;
@@ -1897,6 +1936,8 @@ void MainWindow::onEmuOutput(const QString& line) {
 
 void MainWindow::onTouchDown(int x, int y) {
     m_touchLabel->setText(QStringLiteral("Panel: %1,%2").arg(x).arg(y));
+    m_touchPoint = QStringLiteral("%1,%2").arg(x).arg(y);
+    updateTouchSummary();
     if (!m_controlConnected) {
         return;
     }
@@ -1910,6 +1951,8 @@ void MainWindow::onTouchDown(int x, int y) {
 
 void MainWindow::onTouchMove(int x, int y) {
     m_touchLabel->setText(QStringLiteral("Panel: %1,%2").arg(x).arg(y));
+    m_touchPoint = QStringLiteral("%1,%2").arg(x).arg(y);
+    updateTouchSummary();
     if (m_controlConnected) {
         if (m_wires) {
             m_wires->pulse(QStringLiteral("touch"));
@@ -1930,9 +1973,12 @@ void MainWindow::onTouchUp() {
 void MainWindow::onHoverPosition(int x, int y) {
     if (x >= 0 && y >= 0) {
         m_touchLabel->setText(QStringLiteral("Panel: %1,%2").arg(x).arg(y));
+        m_touchPoint = QStringLiteral("%1,%2").arg(x).arg(y);
     } else {
         m_touchLabel->setText(tr("Panel: -"));
+        m_touchPoint.clear();
     }
+    updateTouchSummary();
 }
 
 void MainWindow::onAlwaysOnTopToggled(bool on) {

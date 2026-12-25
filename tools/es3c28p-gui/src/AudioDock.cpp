@@ -10,26 +10,10 @@
 
 #include <algorithm>
 
-AudioDock::AudioDock(QWidget* parent) : QWidget(parent) {
+AudioDock::AudioDock(QWidget* parent)
+    : CollapsibleCard(tr("Speaker"), tr("ES8311 · I2S · 0x18"), parent) {
     setObjectName(QStringLiteral("AudioDock"));
-    setProperty("card", true);
-    setAttribute(Qt::WA_StyledBackground, true);
-    setMinimumWidth(240);
-    setMaximumWidth(292);
-
-    QVBoxLayout* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(13, 11, 13, 13);
-    layout->setSpacing(8);
-
-    QHBoxLayout* heading = new QHBoxLayout();
-    QLabel* title = new QLabel(tr("Speaker"), this);
-    title->setProperty("cardTitle", true);
-    QLabel* subtitle = new QLabel(tr("ES8311 · I2S · 0x18"), this);
-    subtitle->setProperty("cardSub", true);
-    heading->addWidget(title);
-    heading->addStretch(1);
-    heading->addWidget(subtitle);
-    layout->addLayout(heading);
+    QVBoxLayout* layout = bodyLayout();
 
     m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
     m_emptyLabel->setWordWrap(true);
@@ -88,7 +72,6 @@ AudioDock::AudioDock(QWidget* parent) : QWidget(parent) {
     detailsLayout->addLayout(toneRow);
 
     layout->addWidget(m_details);
-    layout->addStretch(1);
 
     connect(m_toneBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int hz) {
         if (m_toneBox->isEnabled()) {
@@ -125,6 +108,7 @@ void AudioDock::reset() {
     m_micLabel->setText(tr("Microphone: -"));
     m_toneLabel->setText(tr("Mic tone: -"));
     m_liveLabel->setText(tr("Live audio: -"));
+    setSummary(tr("Press Start"));
 }
 
 void AudioDock::setLiveStatus(const QString& status) {
@@ -172,4 +156,9 @@ void AudioDock::setState(const AudioState& state) {
         const QSignalBlocker blocker(m_toneBox);
         m_toneBox->setValue(state.toneHz);
     }
+    setSummary(tr("%1 · %2 dBFS · %3 dB · %4")
+                   .arg(state.playing ? tr("playing") : tr("silent"),
+                        QString::number(state.levelDbfs),
+                        QString::number(state.volumeDb, 'f', 1),
+                        state.muted ? tr("muted") : tr("unmuted")));
 }

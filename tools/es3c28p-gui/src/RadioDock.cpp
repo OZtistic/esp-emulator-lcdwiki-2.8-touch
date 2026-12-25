@@ -4,26 +4,10 @@
 #include <QLabel>
 #include <QVBoxLayout>
 
-RadioDock::RadioDock(QWidget* parent) : QWidget(parent) {
+RadioDock::RadioDock(QWidget* parent)
+    : CollapsibleCard(tr("Wi-Fi / Bluetooth"), tr("ESP32-S3 radio"), parent) {
     setObjectName(QStringLiteral("RadioDock"));
-    setProperty("card", true);
-    setAttribute(Qt::WA_StyledBackground, true);
-    setMinimumWidth(240);
-    setMaximumWidth(292);
-
-    QVBoxLayout* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(13, 11, 13, 13);
-    layout->setSpacing(8);
-
-    QHBoxLayout* heading = new QHBoxLayout();
-    QLabel* title = new QLabel(tr("Wi-Fi / Bluetooth"), this);
-    title->setProperty("cardTitle", true);
-    QLabel* subtitle = new QLabel(tr("ESP32-S3 radio"), this);
-    subtitle->setProperty("cardSub", true);
-    heading->addWidget(title);
-    heading->addStretch(1);
-    heading->addWidget(subtitle);
-    layout->addLayout(heading);
+    QVBoxLayout* layout = bodyLayout();
 
     m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
     m_emptyLabel->setWordWrap(true);
@@ -60,7 +44,6 @@ RadioDock::RadioDock(QWidget* parent) : QWidget(parent) {
     detailsLayout->addWidget(note);
 
     layout->addWidget(m_details);
-    layout->addStretch(1);
     reset();
 }
 
@@ -103,4 +86,12 @@ void RadioDock::refresh() {
     const QString bleState = m_state.bleState.isEmpty() ? tr("-") : m_state.bleState;
     m_bleBackendLabel->setText(tr("BLE backend: %1").arg(backend));
     m_bleStateLabel->setText(tr("BLE state: %1").arg(bleState));
+    if (!showDetails) {
+        setSummary(tr("Press Start"));
+        return;
+    }
+    const QString ssid = m_state.wifiSsid.isEmpty() ? tr("-") : m_state.wifiSsid;
+    const QString wifi = m_state.wifiSoftAp ? tr("SoftAP %1").arg(ssid) : tr("Wi-Fi -");
+    const QString ble = m_state.bleState.isEmpty() ? tr("BLE -") : tr("BLE %1").arg(m_state.bleState);
+    setSummary(QStringLiteral("%1 · %2").arg(wifi, ble));
 }

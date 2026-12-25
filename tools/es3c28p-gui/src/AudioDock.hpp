@@ -1,7 +1,6 @@
 #pragma once
 
-#include <QWidget>
-
+#include "CollapsibleCard.hpp"
 #include "AudioState.hpp"
 
 class QLabel;
@@ -10,7 +9,7 @@ class QPushButton;
 class QSpinBox;
 
 // Speaker card: ES8311 audio codec state, microphone mute control and test tone.
-class AudioDock : public QWidget {
+class AudioDock : public CollapsibleCard {
     Q_OBJECT
 public:
     explicit AudioDock(QWidget* parent = nullptr);

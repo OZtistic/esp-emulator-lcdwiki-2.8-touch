@@ -11,26 +11,10 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-BatteryDock::BatteryDock(QWidget* parent) : QWidget(parent) {
+BatteryDock::BatteryDock(QWidget* parent)
+    : CollapsibleCard(tr("Battery"), tr("ADC · GPIO 9"), parent) {
     setObjectName(QStringLiteral("BatteryDock"));
-    setProperty("card", true);
-    setAttribute(Qt::WA_StyledBackground, true);
-    setMinimumWidth(240);
-    setMaximumWidth(292);
-
-    QVBoxLayout* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(13, 11, 13, 13);
-    layout->setSpacing(8);
-
-    QHBoxLayout* heading = new QHBoxLayout();
-    QLabel* title = new QLabel(tr("Battery"), this);
-    title->setProperty("cardTitle", true);
-    QLabel* subtitle = new QLabel(tr("ADC · GPIO 9"), this);
-    subtitle->setProperty("cardSub", true);
-    heading->addWidget(title);
-    heading->addStretch(1);
-    heading->addWidget(subtitle);
-    layout->addLayout(heading);
+    QVBoxLayout* layout = bodyLayout();
 
     m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
     m_emptyLabel->setWordWrap(true);
@@ -127,7 +111,6 @@ BatteryDock::BatteryDock(QWidget* parent) : QWidget(parent) {
     detailsLayout->addWidget(m_samples);
 
     layout->addWidget(m_details);
-    layout->addStretch(1);
 
     const auto makeSendTimer = [this](auto send) {
         QTimer* timer = new QTimer(this);
@@ -144,6 +127,7 @@ BatteryDock::BatteryDock(QWidget* parent) : QWidget(parent) {
     connect(m_slider, &QSlider::valueChanged, this, &BatteryDock::onSliderChanged);
     connect(m_loadSlider, &QSlider::valueChanged, this, [this](int ma) {
         m_loadLabel->setText(tr("Load: %1 mA").arg(ma));
+        updateSummary();
         if (m_loadSlider->isEnabled()) {
             m_loadTimer->start();
         }
@@ -164,6 +148,16 @@ BatteryDock::BatteryDock(QWidget* parent) : QWidget(parent) {
     setConnected(false);
     onSliderChanged(m_slider->value());
     m_loadLabel->setText(tr("Load: %1 mA").arg(m_loadSlider->value()));
+}
+
+void BatteryDock::updateSummary() {
+    if (m_lastBatteryMv < 0 || m_lastAdcMv < 0) {
+        return;
+    }
+    setSummary(tr("%1 mV · ADC %2 mV · %3 mA")
+                   .arg(m_lastBatteryMv)
+                   .arg(m_lastAdcMv)
+                   .arg(m_loadSlider->value()));
 }
 
 void BatteryDock::onSliderChanged(int mv) {
@@ -195,6 +189,7 @@ void BatteryDock::setConnected(bool connected) {
         m_lastBatteryMv = -1;
         m_lastAdcMv = -1;
         m_lastDropMv = -1;
+        setSummary(tr("Press Start"));
     }
 }
 
@@ -238,4 +233,5 @@ void BatteryDock::setReadback(const BatteryReading& reading) {
     while (m_samples->count() > kMaxSamples) {
         delete m_samples->takeItem(m_samples->count() - 1);
     }
+    updateSummary();
 }

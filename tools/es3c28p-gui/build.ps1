@@ -23,9 +23,16 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $exe = Join-Path $build 'Release\es3c28p-gui.exe'
 if (-not (Test-Path $exe)) { throw "build output missing: $exe" }
 
+if (-not $env:VCINSTALLDIR) {
+    $vc = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC'
+    if (Test-Path (Join-Path $vc 'Redist')) {
+        $env:VCINSTALLDIR = "$vc\"
+    }
+}
+
 $deploy = Join-Path $qt 'bin\windeployqt.exe'
 if (Test-Path $deploy) {
-    & $deploy --release --compiler-runtime --no-translations --no-opengl-sw --no-system-d3d-compiler $exe
+    & $deploy --release --compiler-runtime --no-translations --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler $exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

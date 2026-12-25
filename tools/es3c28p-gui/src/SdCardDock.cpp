@@ -5,26 +5,10 @@
 #include <QListWidget>
 #include <QVBoxLayout>
 
-SdCardDock::SdCardDock(QWidget* parent) : QWidget(parent) {
+SdCardDock::SdCardDock(QWidget* parent)
+    : CollapsibleCard(tr("Storage"), tr("SD card · slot 1"), parent) {
     setObjectName(QStringLiteral("SdCardDock"));
-    setProperty("card", true);
-    setAttribute(Qt::WA_StyledBackground, true);
-    setMinimumWidth(240);
-    setMaximumWidth(292);
-
-    QVBoxLayout* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(13, 11, 13, 13);
-    layout->setSpacing(8);
-
-    QHBoxLayout* heading = new QHBoxLayout();
-    QLabel* title = new QLabel(tr("Storage"), this);
-    title->setProperty("cardTitle", true);
-    QLabel* subtitle = new QLabel(tr("SD card · slot 1"), this);
-    subtitle->setProperty("cardSub", true);
-    heading->addWidget(title);
-    heading->addStretch(1);
-    heading->addWidget(subtitle);
-    layout->addLayout(heading);
+    QVBoxLayout* layout = bodyLayout();
 
     m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
     m_emptyLabel->setWordWrap(true);
@@ -58,7 +42,6 @@ SdCardDock::SdCardDock(QWidget* parent) : QWidget(parent) {
     detailsLayout->addWidget(m_files);
 
     layout->addWidget(m_details);
-    layout->addStretch(1);
 
     reset();
 }
@@ -114,4 +97,20 @@ void SdCardDock::refresh() {
     if (m_state.mount == SdCardState::Mount::Mounted) {
         m_files->addItems(m_state.files);
     }
+    if (!m_active) {
+        setSummary(tr("Press Start"));
+        return;
+    }
+    QString mountText = tr("Mounted: -");
+    if (m_state.mount == SdCardState::Mount::Mounted) {
+        mountText = tr("Mounted: yes");
+    } else if (m_state.mount == SdCardState::Mount::NoCard) {
+        mountText = tr("Mounted: no");
+    }
+    const bool mounted = m_state.mount == SdCardState::Mount::Mounted;
+    const QString sizeText = mounted ? tr("%1 MiB").arg(m_state.sizeMiB) : tr("-");
+    const int fileCount = m_state.files.size();
+    const QString filesText =
+        fileCount == 1 ? tr("1 file") : tr("%1 files").arg(fileCount);
+    setSummary(QStringLiteral("%1 · %2 · %3").arg(mountText, sizeText, filesText));
 }

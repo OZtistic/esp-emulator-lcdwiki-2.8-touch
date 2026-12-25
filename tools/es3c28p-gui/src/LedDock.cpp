@@ -4,26 +4,10 @@
 #include <QLabel>
 #include <QVBoxLayout>
 
-LedDock::LedDock(QWidget* parent) : QWidget(parent) {
+LedDock::LedDock(QWidget* parent)
+    : CollapsibleCard(tr("LED"), tr("WS2812 · GPIO 42"), parent) {
     setObjectName(QStringLiteral("LedDock"));
-    setProperty("card", true);
-    setAttribute(Qt::WA_StyledBackground, true);
-    setMinimumWidth(240);
-    setMaximumWidth(292);
-
-    QVBoxLayout* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(13, 11, 13, 13);
-    layout->setSpacing(8);
-
-    QHBoxLayout* heading = new QHBoxLayout();
-    QLabel* title = new QLabel(tr("LED"), this);
-    title->setProperty("cardTitle", true);
-    QLabel* subtitle = new QLabel(tr("WS2812 · GPIO 42"), this);
-    subtitle->setProperty("cardSub", true);
-    heading->addWidget(title);
-    heading->addStretch(1);
-    heading->addWidget(subtitle);
-    layout->addLayout(heading);
+    QVBoxLayout* layout = bodyLayout();
 
     m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
     m_emptyLabel->setWordWrap(true);
@@ -56,7 +40,6 @@ LedDock::LedDock(QWidget* parent) : QWidget(parent) {
     detailsLayout->addWidget(m_pixelsLabel);
 
     layout->addWidget(m_details);
-    layout->addStretch(1);
 
     reset();
 }
@@ -68,6 +51,7 @@ void LedDock::reset() {
     setColor({});
     m_framesLabel->setText(tr("Frames: -"));
     m_pixelsLabel->setText(tr("Pixels: -"));
+    setSummary(tr("Press Start"));
 }
 
 void LedDock::setColor(const QString& color) {
@@ -81,14 +65,20 @@ void LedDock::setColor(const QString& color) {
 void LedDock::setState(const LedState& state) {
     m_details->setVisible(true);
     m_emptyLabel->setVisible(false);
+    QString stateText;
     if (state.frames == 0) {
-        m_stateLabel->setText(tr("State: no frame"));
+        stateText = tr("no frame");
     } else if (state.pixels == 0) {
-        m_stateLabel->setText(tr("State: no pixels"));
+        stateText = tr("no pixels");
     } else {
-        m_stateLabel->setText(tr("State: set"));
+        stateText = tr("set");
     }
+    m_stateLabel->setText(tr("State: %1").arg(stateText));
     m_framesLabel->setText(tr("Frames: %1").arg(state.frames));
     m_pixelsLabel->setText(tr("Pixels: %1").arg(state.pixels));
-    setColor(state.colors.value(0));
+    const QString color = state.colors.value(0);
+    setColor(color);
+    setSummary(tr("%1 · %2 · frames %3")
+                   .arg(stateText, color.isEmpty() ? QStringLiteral("-") : color)
+                   .arg(state.frames));
 }

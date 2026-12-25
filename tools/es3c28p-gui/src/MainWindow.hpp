@@ -19,6 +19,7 @@ class QWidget;
 
 class AudioDock;
 class BatteryDock;
+class CollapsibleCard;
 class DisplayCanvas;
 class LedDock;
 class RadioDock;
@@ -98,6 +99,7 @@ private:
     void updateActions();
     void updateConnectionLabel();
     void resetRunLabels();
+    void updateTouchSummary();
     void clearRunState();
     void setState(SessionState state);
     void maybeFinishClose();
@@ -129,6 +131,8 @@ private:
     LedDock* m_ledDock = nullptr;
     RadioDock* m_radioDock = nullptr;
     SdCardDock* m_sdDock = nullptr;
+    CollapsibleCard* m_displayCard = nullptr;
+    CollapsibleCard* m_touchCard = nullptr;
     QLabel* m_displayNote = nullptr;
     QLabel* m_touchNote = nullptr;
     QWidget* m_boardBody = nullptr;
@@ -175,5 +179,9 @@ private:
     bool m_paintLogged = false;
     bool m_waitingForReady = false;
     QElapsedTimer m_touchTimer;
+    QString m_touchPoint;
+    double m_touchLatencyMs = -1.0;
+    int m_frameWidth = 240;
+    int m_frameHeight = 320;
     int m_frameCount = 0;
 };

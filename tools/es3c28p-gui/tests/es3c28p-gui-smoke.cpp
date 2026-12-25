@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
@@ -17,6 +18,8 @@
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QSettings>
 #include <QSize>
@@ -31,9 +34,12 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <cstdio>
 
+#include "CollapsibleCard.hpp"
 #include "DisplayCanvas.hpp"
 #include "EmuProcess.hpp"
 #include "FrameStore.hpp"
@@ -258,6 +264,28 @@ private:
     }
 };
 
+// Shrinks a filler on the next posted layout event. This models a card whose
+// content gets shorter after the column bottom margin is set, as happens when
+// wrapped text gets its final width.
+class LayoutShrinkFilter : public QObject {
+public:
+    explicit LayoutShrinkFilter(QWidget* filler) : m_filler(filler) {}
+    bool shrunk() const { return m_shrunk; }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::LayoutRequest && !m_shrunk) {
+            m_shrunk = true;
+            m_filler->setFixedHeight(0);
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QWidget* m_filler = nullptr;
+    bool m_shrunk = false;
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -356,6 +384,13 @@ int main(int argc, char** argv) {
             }
         }
         return false;
+    };
+    const auto cardSummary = [](QWidget* card) {
+        if (!card) {
+            return QString();
+        }
+        QLabel* label = card->findChild<QLabel*>(QStringLiteral("CardSummary"));
+        return label ? label->toolTip() : QString();
     };
     QAction* onTopAction = window.findChild<QAction*>(QStringLiteral("AlwaysOnTopAction"));
     QAction* macroResetAction =
@@ -572,6 +607,15 @@ int main(int argc, char** argv) {
     }));
     CHECK(!startAction->isEnabled());
     CHECK(stopAction->isEnabled());
+    CHECK(waitUntil([&] {
+        return cardSummary(audioCard) == QStringLiteral("silent · -99 dBFS · 0.0 dB · unmuted") &&
+               cardSummary(ledCard) == QStringLiteral("no frame · - · frames 0") &&
+               cardSummary(batteryCard) == QStringLiteral("3647 mV · ADC 1824 mV · 0 mA") &&
+               cardSummary(radioCard) == QStringLiteral("SoftAP myssid · BLE ELF passed") &&
+               cardSummary(displayCard) == QStringLiteral("240×320 · no frame") &&
+               cardSummary(touchCard) == QStringLiteral("- · - ms") &&
+               cardSummary(sdCard) == QStringLiteral("Press Start");
+    }));
 
     // Always-on-top and macros stay usable in the fixed layout.
     CHECK(macroResetAction->isEnabled());
@@ -590,6 +634,312 @@ int main(int argc, char** argv) {
     CHECK(displayPos.x() >= boardPos.x() + boardBody->width());
     CHECK(consolePos.y() >= boardPos.y() + boardBody->height());
     CHECK(audioPos.y() >= topBar->height());
+
+    const QList<CollapsibleCard*> cards = window.findChildren<CollapsibleCard*>();
+    CHECK(cards.size() == 7);
+    for (CollapsibleCard* card : cards) {
+        CHECK(!card->isExpanded());
+        QLabel* summary = card->findChild<QLabel*>(QStringLiteral("CardSummary"));
+        CHECK(summary != nullptr);
+        if (summary) {
+            CHECK(summary->property("cardSummary").toBool());
+            CHECK(!summary->isHidden());
+        }
+        QToolButton* chevron =
+            card->findChild<QToolButton*>(QStringLiteral("CardChevron"));
+        CHECK(chevron != nullptr);
+        if (chevron) {
+            CHECK(!chevron->toolTip().isEmpty());
+            const QPointF localPoint(20, 20);
+            const QPointF globalPoint = card->mapToGlobal(localPoint);
+            QMouseEvent press(QEvent::MouseButtonPress, localPoint, globalPoint,
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, localPoint, globalPoint,
+                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(card, &press);
+            QCoreApplication::sendEvent(card, &release);
+            CHECK(!card->isExpanded());
+            chevron->click();
+            CHECK(card->isExpanded());
+            CHECK(chevron->toolTip() == QStringLiteral("Collapse card"));
+            CHECK(summary && summary->isHidden());
+            chevron->click();
+            CHECK(!card->isExpanded());
+            CHECK(chevron->toolTip() == QStringLiteral("Expand card"));
+            CHECK(summary && !summary->isHidden());
+        }
+    }
+    QCoreApplication::processEvents();
+    const QList<QScrollArea*> columnScrolls =
+        window.findChildren<QScrollArea*>(QStringLiteral("CardColumnScroll"));
+    CHECK(columnScrolls.size() == 2);
+    for (QScrollArea* scroll : columnScrolls) {
+        CHECK(scroll->verticalScrollBarPolicy() == Qt::ScrollBarAsNeeded);
+        CHECK(scroll->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
+        CHECK(scroll->verticalScrollBar()->width() == 0);
+    }
+    for (CollapsibleCard* card : cards) {
+        card->setExpanded(true);
+    }
+    QCoreApplication::processEvents();
+    QScrollArea* overflowScroll = nullptr;
+    for (QScrollArea* scroll : columnScrolls) {
+        if (scroll->verticalScrollBar()->maximum() > 0) {
+            overflowScroll = scroll;
+            break;
+        }
+    }
+    CHECK(overflowScroll != nullptr);
+    if (overflowScroll) {
+        QScrollBar* bar = overflowScroll->verticalScrollBar();
+        CHECK(bar->width() == 0);
+        const int before = bar->value();
+        const int contentBefore = overflowScroll->widget()->y();
+        const QPointF viewportPos(20, 20);
+        QWheelEvent wheel(viewportPos,
+                          overflowScroll->viewport()->mapToGlobal(viewportPos),
+                          QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(overflowScroll->viewport(), &wheel);
+        QCoreApplication::processEvents();
+        CHECK(bar->value() > before);
+        CHECK(overflowScroll->widget()->y() < contentBefore);
+    }
+    CollapsibleCard* audioCardBase =
+        window.findChild<CollapsibleCard*>(QStringLiteral("AudioDock"));
+    QScrollArea* audioScroll = nullptr;
+    if (audioCardBase) {
+        for (QScrollArea* scroll : columnScrolls) {
+            if (scroll->widget() && scroll->widget()->isAncestorOf(audioCardBase)) {
+                audioScroll = scroll;
+                break;
+            }
+        }
+    }
+    CHECK(audioCardBase != nullptr);
+    CHECK(audioScroll != nullptr);
+    if (audioCardBase && audioScroll) {
+        QScrollBar* bar = audioScroll->verticalScrollBar();
+        bar->setValue(bar->maximum());
+        QCoreApplication::processEvents();
+        CHECK(bar->value() > 0);
+        const QPointF localPoint(20, 20);
+        const QPointF globalPoint = audioCardBase->mapToGlobal(localPoint);
+        QMouseEvent press(QEvent::MouseButtonPress, localPoint, globalPoint,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, localPoint, globalPoint,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(audioCardBase, &press);
+        QCoreApplication::sendEvent(audioCardBase, &release);
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        CHECK(bar->value() == 0);
+        CHECK(audioCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() == 0);
+    }
+    CollapsibleCard* batteryCardBase =
+        window.findChild<CollapsibleCard*>(QStringLiteral("BatteryDock"));
+    QToolButton* batteryChevron =
+        batteryCardBase ? batteryCardBase->findChild<QToolButton*>(
+                              QStringLiteral("CardChevron"))
+                        : nullptr;
+    CHECK(batteryCardBase != nullptr);
+    CHECK(batteryChevron != nullptr);
+    if (batteryCardBase && batteryChevron && audioScroll) {
+        for (CollapsibleCard* card : cards) {
+            card->setExpanded(false);
+        }
+        QCoreApplication::processEvents();
+        batteryChevron->click();
+        CHECK(batteryCardBase->isExpanded());
+        CHECK(audioScroll->verticalScrollBar()->value() > 0);
+        CHECK(batteryCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() == 0);
+        QCoreApplication::processEvents();
+        CHECK(batteryCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() == 0);
+        const int batteryTop =
+            batteryCardBase->mapTo(audioScroll->widget(), QPoint(0, 0)).y();
+        for (CollapsibleCard* card : cards) {
+            if (card == batteryCardBase ||
+                !audioScroll->widget()->isAncestorOf(card) ||
+                card->mapTo(audioScroll->widget(), QPoint(0, 0)).y() >= batteryTop) {
+                continue;
+            }
+            CHECK(card->mapTo(audioScroll->viewport(), QPoint(0, card->height())).y() <= 0);
+        }
+        batteryChevron->click();
+        CHECK(!batteryCardBase->isExpanded());
+        QCoreApplication::processEvents();
+    }
+    for (CollapsibleCard* card : cards) {
+        card->setExpanded(false);
+    }
+    QCoreApplication::processEvents();
+    CollapsibleCard* sdCardBase =
+        window.findChild<CollapsibleCard*>(QStringLiteral("SdCardDock"));
+    QToolButton* sdChevron =
+        sdCardBase ? sdCardBase->findChild<QToolButton*>(QStringLiteral("CardChevron")) : nullptr;
+    QScrollArea* sdScroll = nullptr;
+    for (QScrollArea* scroll : columnScrolls) {
+        if (sdCardBase && scroll->widget() && scroll->widget()->isAncestorOf(sdCardBase)) {
+            sdScroll = scroll;
+            break;
+        }
+    }
+    CHECK(sdCardBase != nullptr);
+    CHECK(sdChevron != nullptr);
+    CHECK(sdScroll != nullptr);
+    if (sdCardBase && sdChevron && sdScroll) {
+        sdChevron->click();
+        CHECK(sdCardBase->isExpanded());
+        CHECK(sdCardBase->mapTo(sdScroll->viewport(), QPoint(0, 0)).y() == 0);
+        QCoreApplication::processEvents();
+        CHECK(sdCardBase->mapTo(sdScroll->viewport(), QPoint(0, 0)).y() == 0);
+        sdChevron->click();
+        CHECK(!sdCardBase->isExpanded());
+        QCoreApplication::processEvents();
+
+        // A card that gets shorter after the margin is set must still align to
+        // the top. A tall filler shrinks on the next posted layout event, like
+        // wrapped text that gets its final width.
+        QWidget* filler = new QWidget(sdCardBase);
+        filler->setFixedHeight(480);
+        sdCardBase->bodyLayout()->addWidget(filler);
+        QCoreApplication::processEvents();
+        sdChevron->click();
+        CHECK(sdCardBase->isExpanded());
+        QCoreApplication::processEvents();
+        CHECK(sdScroll->verticalScrollBar()->maximum() > 0);
+        const int tallHeight = sdCardBase->height();
+        sdChevron->click();
+        CHECK(!sdCardBase->isExpanded());
+        QCoreApplication::processEvents();
+        LayoutShrinkFilter shrinkFilter(filler);
+        sdScroll->widget()->installEventFilter(&shrinkFilter);
+        QCoreApplication::postEvent(sdScroll->widget(), new QEvent(QEvent::LayoutRequest));
+        sdChevron->click();
+        CHECK(sdCardBase->isExpanded());
+        CHECK(shrinkFilter.shrunk());
+        CHECK(waitUntil([&] { return sdCardBase->height() < tallHeight; }));
+        CHECK(sdCardBase->mapTo(sdScroll->viewport(), QPoint(0, 0)).y() == 0);
+        sdChevron->click();
+        CHECK(!sdCardBase->isExpanded());
+        sdScroll->widget()->removeEventFilter(&shrinkFilter);
+        sdCardBase->bodyLayout()->removeWidget(filler);
+        delete filler;
+        QCoreApplication::processEvents();
+    }
+
+    // Collapsing a card returns its column to the top, so a hidden expanded
+    // card cannot lock the view on the last clicked card. Check both columns.
+    {
+        CollapsibleCard* touchCardBase =
+            window.findChild<CollapsibleCard*>(QStringLiteral("TouchCard"));
+        CollapsibleCard* displayCardBase =
+            window.findChild<CollapsibleCard*>(QStringLiteral("DisplayCard"));
+        QToolButton* touchChevron = touchCardBase
+            ? touchCardBase->findChild<QToolButton*>(QStringLiteral("CardChevron")) : nullptr;
+        QToolButton* displayChevron = displayCardBase
+            ? displayCardBase->findChild<QToolButton*>(QStringLiteral("CardChevron")) : nullptr;
+        CHECK(touchCardBase != nullptr && touchChevron != nullptr);
+        CHECK(displayCardBase != nullptr && displayChevron != nullptr);
+        if (touchCardBase && touchChevron && displayCardBase && displayChevron &&
+            sdCardBase && sdChevron && sdScroll) {
+            touchChevron->click();
+            CHECK(touchCardBase->isExpanded());
+            sdChevron->click();
+            CHECK(sdCardBase->isExpanded());
+            sdChevron->click();
+            CHECK(!sdCardBase->isExpanded());
+            CHECK(touchCardBase->isExpanded());
+            CHECK(sdScroll->verticalScrollBar()->value() == 0);
+            CHECK(sdScroll->verticalScrollBar()->maximum() == 0);
+            CHECK(displayCardBase->mapTo(sdScroll->viewport(), QPoint(0, 0)).y() >= 0);
+            CHECK(touchCardBase->mapTo(sdScroll->viewport(), QPoint(0, 0)).y() >= 0);
+            CHECK(sdCardBase->mapTo(sdScroll->viewport(), QPoint(0, 0)).y() >= 0);
+            touchChevron->click();
+            CHECK(!touchCardBase->isExpanded());
+            CHECK(sdScroll->verticalScrollBar()->value() == 0);
+            CHECK(sdScroll->verticalScrollBar()->maximum() == 0);
+
+            // Open all three right cards, then close them from the middle up.
+            displayChevron->click();
+            touchChevron->click();
+            sdChevron->click();
+            CHECK(displayCardBase->isExpanded() && touchCardBase->isExpanded() &&
+                  sdCardBase->isExpanded());
+            touchChevron->click();
+            CHECK(!touchCardBase->isExpanded());
+            CHECK(sdScroll->verticalScrollBar()->value() == 0);
+            displayChevron->click();
+            CHECK(!displayCardBase->isExpanded());
+            CHECK(sdScroll->verticalScrollBar()->value() == 0);
+            sdChevron->click();
+            CHECK(!sdCardBase->isExpanded());
+            CHECK(sdScroll->verticalScrollBar()->value() == 0);
+            CHECK(sdScroll->verticalScrollBar()->maximum() == 0);
+            CHECK(displayCardBase->mapTo(sdScroll->viewport(), QPoint(0, 0)).y() >= 0 &&
+                  touchCardBase->mapTo(sdScroll->viewport(), QPoint(0, 0)).y() >= 0 &&
+                  sdCardBase->mapTo(sdScroll->viewport(), QPoint(0, 0)).y() >= 0);
+        }
+
+        CollapsibleCard* ledCardBase =
+            window.findChild<CollapsibleCard*>(QStringLiteral("LedDock"));
+        CollapsibleCard* radioCardBase =
+            window.findChild<CollapsibleCard*>(QStringLiteral("RadioDock"));
+        QToolButton* ledChevron = ledCardBase
+            ? ledCardBase->findChild<QToolButton*>(QStringLiteral("CardChevron")) : nullptr;
+        QToolButton* radioChevron = radioCardBase
+            ? radioCardBase->findChild<QToolButton*>(QStringLiteral("CardChevron")) : nullptr;
+        CHECK(ledCardBase != nullptr && ledChevron != nullptr);
+        CHECK(radioCardBase != nullptr && radioChevron != nullptr);
+        if (ledCardBase && ledChevron && radioCardBase && radioChevron && audioScroll) {
+            ledChevron->click();
+            CHECK(ledCardBase->isExpanded());
+            radioChevron->click();
+            CHECK(radioCardBase->isExpanded());
+            radioChevron->click();
+            CHECK(!radioCardBase->isExpanded());
+            CHECK(ledCardBase->isExpanded());
+            CHECK(audioScroll->verticalScrollBar()->value() == 0);
+            CHECK(audioScroll->verticalScrollBar()->maximum() == 0);
+            CHECK(ledCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() >= 0);
+            CHECK(radioCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() >= 0);
+            ledChevron->click();
+            CHECK(!ledCardBase->isExpanded());
+            CHECK(audioScroll->verticalScrollBar()->value() == 0);
+            CHECK(audioScroll->verticalScrollBar()->maximum() == 0);
+
+            // Open all four left cards, then close them from the bottom up.
+            QToolButton* audioChevron = audioCardBase
+                ? audioCardBase->findChild<QToolButton*>(QStringLiteral("CardChevron"))
+                : nullptr;
+            CHECK(audioChevron != nullptr);
+            if (audioChevron && audioCardBase && batteryCardBase && batteryChevron) {
+                audioChevron->click();
+                ledChevron->click();
+                batteryChevron->click();
+                radioChevron->click();
+                CHECK(audioCardBase->isExpanded() && ledCardBase->isExpanded() &&
+                      batteryCardBase->isExpanded() && radioCardBase->isExpanded());
+                radioChevron->click();
+                CHECK(!radioCardBase->isExpanded());
+                CHECK(audioScroll->verticalScrollBar()->value() == 0);
+                batteryChevron->click();
+                CHECK(!batteryCardBase->isExpanded());
+                CHECK(audioScroll->verticalScrollBar()->value() == 0);
+                ledChevron->click();
+                CHECK(!ledCardBase->isExpanded());
+                CHECK(audioScroll->verticalScrollBar()->value() == 0);
+                audioChevron->click();
+                CHECK(!audioCardBase->isExpanded());
+                CHECK(audioScroll->verticalScrollBar()->value() == 0);
+                CHECK(audioScroll->verticalScrollBar()->maximum() == 0);
+                CHECK(audioCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() >= 0 &&
+                      ledCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() >= 0 &&
+                      batteryCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() >= 0 &&
+                      radioCardBase->mapTo(audioScroll->viewport(), QPoint(0, 0)).y() >= 0);
+            }
+        }
+    }
     onTopAction->setChecked(true);
     CHECK(window.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
     CHECK(window.isVisible());
@@ -637,7 +987,8 @@ int main(int argc, char** argv) {
         wifiButton->click();
         CHECK(waitUntil([&] {
             return startControl.hasCommand(
-                QStringLiteral("part battery input set:load-ma=355"));
+                       QStringLiteral("part battery input set:load-ma=355")) &&
+                   cardSummary(batteryCard).endsWith(QStringLiteral("355 mA"));
         }));
     }
     if (idleButton) {
@@ -705,6 +1056,49 @@ int main(int argc, char** argv) {
                                     Q_ARG(double, 5.0), Q_ARG(double, 1.0),
                                     Q_ARG(int, 0), Q_ARG(int, 47)));
     CHECK(frameLabel->text() == QStringLiteral("Frame: 5.0 ms (47 rows)"));
+    CHECK(cardSummary(displayCard) == QStringLiteral("240×320 · frame 5.0 ms"));
+    CHECK(cardSummary(radioCard) == QStringLiteral("SoftAP myssid · BLE 8 functions intercepted"));
+
+    // Storage summary follows the SD card state and file count.
+    CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
+                                    Q_ARG(QString, QStringLiteral("SD: mounted 16 MiB"))));
+    CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
+                                    Q_ARG(QString, QStringLiteral("SD: file hello.txt"))));
+    CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
+                                    Q_ARG(QString, QStringLiteral("SD: file notes.txt"))));
+    CHECK(cardSummary(sdCard) == QStringLiteral("Mounted: yes · 16 MiB · 2 files"));
+
+    // Touch summary shows the last panel point and the touch-to-log time.
+    CHECK(QMetaObject::invokeMethod(&window, "onTouchDown", Qt::DirectConnection,
+                                    Q_ARG(int, 120), Q_ARG(int, 160)));
+    CHECK(cardSummary(touchCard).startsWith(QStringLiteral("120,160 · ")));
+    CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
+                                    Q_ARG(QString, QStringLiteral("TOUCH: x=120 y=160"))));
+    CHECK(waitUntil([&] {
+        const QString summary = cardSummary(touchCard);
+        return summary.startsWith(QStringLiteral("120,160 · ")) &&
+               !summary.contains(QStringLiteral("- ms"));
+    }));
+
+    // Closed cards with summary lines fit at the default and minimum sizes.
+    for (const QSize& size : {QSize(1120, 860), QSize(1000, 640)}) {
+        window.resize(size);
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        CHECK(window.size() == size);
+        for (QScrollArea* scroll : columnScrolls) {
+            CHECK(scroll->verticalScrollBar()->maximum() == 0);
+        }
+        for (CollapsibleCard* card : cards) {
+            CHECK(card->width() == 292);
+            QLabel* summary = card->findChild<QLabel*>(QStringLiteral("CardSummary"));
+            CHECK(summary != nullptr && !summary->isHidden());
+            if (summary) {
+                CHECK(!summary->wordWrap());
+                CHECK(summary->height() < 2 * summary->fontMetrics().height());
+            }
+        }
+    }
 
     // Stop: fake process stops, sockets close, and the window returns to Stopped.
     stopAction->trigger();
@@ -725,6 +1119,9 @@ int main(int argc, char** argv) {
                startAction->isEnabled() && !stopAction->isEnabled() &&
                startControl.disconnects >= 1 && startUart.disconnects >= 1;
     }));
+    for (CollapsibleCard* card : cards) {
+        CHECK(cardSummary(card) == QStringLiteral("Press Start"));
+    }
 
     // Attach: connect to a second fake server pair without starting a process.
     window.attachToHost(QStringLiteral("127.0.0.1"), attachUart.port(), attachControl.port());

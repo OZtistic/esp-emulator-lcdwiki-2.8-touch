@@ -1,7 +1,6 @@
 #pragma once
 
-#include <QWidget>
-
+#include "CollapsibleCard.hpp"
 #include "BatteryState.hpp"
 
 class QLabel;
@@ -13,7 +12,7 @@ class QTimer;
 
 // Battery card: cell voltage, load current, internal resistance, live
 // readback, and samples.
-class BatteryDock : public QWidget {
+class BatteryDock : public CollapsibleCard {
     Q_OBJECT
 public:
     explicit BatteryDock(QWidget* parent = nullptr);
@@ -31,6 +30,7 @@ private slots:
     void onSliderChanged(int mv);
 
 private:
+    void updateSummary();
     static constexpr int kMinMv = 3000;
     static constexpr int kMaxMv = 4200;
     static constexpr int kDefaultMv = 3700;

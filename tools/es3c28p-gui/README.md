@@ -80,8 +80,9 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 control and UART servers and a fake emulator process. It triggers Start, Stop,
 and Attach, then checks the status text, action states, server connections,
 control commands, and settings. It also checks the fixed dark layout (no dock
-widgets, all cards visible, wire overlay with seven wires, top bar buttons and
-menus, card titles and subtitles, card positions, console buttons, zoom and
+  widgets, all cards visible, wire overlay with seven wires, top bar buttons and
+  menus, card titles and subtitles, card collapse and expand with the chevron,
+  card positions, console buttons, zoom and
 rotate buttons), geometry save and restore, save timing when closing during a
 stop, and invalid geometry fallback. It exits with a non-zero code on failure.
 
@@ -163,7 +164,19 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   pulses on SoftAP and BLE emulator lines (the web page has no radio card).
   The console panel is at the bottom. On startup the app restores only the
   saved window size and position. Invalid saved geometry falls back to the
-  default size (1120 x 860).
+  default size (1120 x 860). All part cards start collapsed as clear header rows
+  with a chevron in the bottom-right corner. Each closed card shows one compact
+  summary line of its main live values under the title; the line is hidden when
+  the card opens. Long summary text is cut with `...`. The closed cards fit the
+  default and minimum window sizes without squeezing. Click only the chevron to
+  expand or collapse a card. Expanding or focusing a card adds only the space it
+  needs and scrolls so the card starts cleanly at the top of the column.
+  Collapsing a card returns its column to the top so all cards and wires can be
+  seen again. Wires follow the visible card edges and move their board
+  connection points to the cards in view; wires for cards outside the column
+  viewport are hidden. The left and right card columns scroll with the mouse
+  wheel when expanded cards are taller than the stage, without visible scroll
+  bars, so card content is not squeezed.
 - **Top bar**: **Start**, **Stop**, **Reset chip**, and **Restart + ready**
   buttons; an **Emulator** menu with **Setup...**, **Attach...**, and **Always
   on top**; and a **Test tools** menu with **EN low**, **EN high**, **Tap
@@ -187,7 +200,8 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   menu. The card shows `Ready.` when the control link connects.
 - Every top bar button, pill, menu item, and card control has a tooltip that
   says what it does. Before Start, each card shows a short note
-  (`Press Start to run the demo.`) instead of blank values.
+  (`Press Start to run the demo.`) and its summary line shows `Press Start`
+  instead of blank values.
 - **Mouse on the canvas**: left press sends
   `part touch input down:X,Y`, drag sends `move:X,Y`, and release sends
   `up`. Coordinates are the native 240 x 320 panel pixels.

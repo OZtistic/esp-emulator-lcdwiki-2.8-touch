@@ -4,6 +4,8 @@
 #include <QEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QScrollArea>
+#include <QScrollBar>
 
 #include "Theme.hpp"
 
@@ -53,12 +55,30 @@ void WireOverlay::setBoard(QWidget* board) {
     update();
 }
 
-void WireOverlay::addWire(const QString& name, QWidget* card, bool left, double fraction) {
+void WireOverlay::addWire(const QString& name, QWidget* card, bool left) {
     if (!card) {
         return;
     }
     card->installEventFilter(this);
-    m_wires.append({name, card, left, fraction});
+    QWidget* clip = nullptr;
+    QWidget* ancestor = card->parentWidget();
+    while (ancestor) {
+        if (QScrollArea* area = qobject_cast<QScrollArea*>(ancestor)) {
+            clip = area->viewport();
+            clip->installEventFilter(this);
+            if (area->widget()) {
+                area->widget()->installEventFilter(this);
+            }
+            QScrollBar* bar = area->verticalScrollBar();
+            if (!m_scrollBars.contains(bar)) {
+                m_scrollBars.insert(bar);
+                connect(bar, &QScrollBar::valueChanged, this, [this] { update(); });
+            }
+            break;
+        }
+        ancestor = ancestor->parentWidget();
+    }
+    m_wires.append({name, card, clip, left});
     raise();
     update();
 }
@@ -78,7 +98,7 @@ void WireOverlay::pulse(const QString& name, int ms) {
 
 bool WireOverlay::eventFilter(QObject* watched, QEvent* event) {
     if (event->type() == QEvent::Resize || event->type() == QEvent::Move ||
-        event->type() == QEvent::Show) {
+        event->type() == QEvent::Show || event->type() == QEvent::LayoutRequest) {
         if (watched == m_stage && m_stage) {
             setGeometry(m_stage->rect());
             raise();
@@ -100,7 +120,14 @@ void WireOverlay::paintEvent(QPaintEvent* event) {
     if (boardSize.isEmpty()) {
         return;
     }
-    const qint64 now = nowMs();
+    struct VisibleWire {
+        const Wire* wire = nullptr;
+        QRect cardRect;
+        QRect visibleCard;
+    };
+    QList<VisibleWire> visibleWires;
+    int leftCount = 0;
+    int rightCount = 0;
     for (const Wire& wire : m_wires) {
         if (!wire.card || !wire.card->isVisible()) {
             continue;
@@ -110,10 +137,36 @@ void WireOverlay::paintEvent(QPaintEvent* event) {
             continue;
         }
         const QPoint cardPos = wire.card->mapTo(m_stage, QPoint(0, 0));
-        const double x1 = wire.left ? cardPos.x() + cardSize.width() : cardPos.x();
-        const double y1 = cardPos.y() + cardSize.height() * 0.5;
+        const QRect cardRect(cardPos, cardSize);
+        QRect clipRect = rect();
+        if (wire.clip) {
+            clipRect = QRect(wire.clip->mapTo(m_stage, QPoint(0, 0)), wire.clip->size());
+        }
+        const QRect visibleCard = cardRect.intersected(clipRect);
+        if (visibleCard.isEmpty()) {
+            continue;
+        }
+        visibleWires.append({&wire, cardRect, visibleCard});
+        if (wire.left) {
+            ++leftCount;
+        } else {
+            ++rightCount;
+        }
+    }
+
+    const qint64 now = nowMs();
+    int leftSeen = 0;
+    int rightSeen = 0;
+    for (const VisibleWire& item : visibleWires) {
+        const Wire& wire = *item.wire;
+        const int index = wire.left ? leftSeen++ : rightSeen++;
+        const int count = wire.left ? leftCount : rightCount;
+        const double boardFraction = 0.2 + (0.6 * (index + 0.5)) / count;
+        const double x1 = wire.left ? item.cardRect.x() + item.cardRect.width()
+                                     : item.cardRect.x();
+        const double y1 = item.visibleCard.top() + item.visibleCard.height() * 0.5;
         const double x2 = wire.left ? boardPos.x() : boardPos.x() + boardSize.width();
-        const double y2 = boardPos.y() + boardSize.height() * wire.fraction;
+        const double y2 = boardPos.y() + boardSize.height() * boardFraction;
         const double mid = (x1 + x2) / 2.0;
 
         QPainterPath path(QPointF(x1, y1));

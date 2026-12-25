@@ -11,6 +11,8 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network)
 set(ES3C28P_GUI_SOURCES
     src/MainWindow.hpp
     src/MainWindow.cpp
+    src/CollapsibleCard.hpp
+    src/CollapsibleCard.cpp
     src/AudioDock.hpp
     src/AudioDock.cpp
     src/AudioState.hpp
