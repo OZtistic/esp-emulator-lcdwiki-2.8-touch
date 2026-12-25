@@ -1672,10 +1672,10 @@ void MainWindow::onControlReply() {
 }
 
 void MainWindow::onControlCommandReply(const QString& command, const QString& reply) {
+    if (!m_controlConnected) {
+        return;
+    }
     if (command == QStringLiteral("part battery state")) {
-        if (!m_controlConnected) {
-            return;
-        }
         BatteryReading reading;
         if (m_batteryDock && parseBatteryState(reply, &reading)) {
             m_batteryDock->setReadback(reading);
@@ -1826,7 +1826,7 @@ void MainWindow::onStateTimeout() {
 }
 
 void MainWindow::onFrameUpdate(const FrameUpdate& update) {
-    if (!m_canvas) {
+    if (!m_controlConnected || !m_canvas) {
         return;
     }
     const bool hadFrame = m_canvas->hasFrame();
@@ -1844,6 +1844,9 @@ void MainWindow::onFrameUpdate(const FrameUpdate& update) {
 }
 
 void MainWindow::onFrameTiming(double ms, double decodeMs, int firstRow, int rowCount) {
+    if (!m_controlConnected) {
+        return;
+    }
     m_frameLabel->setText(
         tr("Frame: %1 ms (%2 rows)").arg(ms, 0, 'f', 1).arg(rowCount));
     if (m_displayCard) {

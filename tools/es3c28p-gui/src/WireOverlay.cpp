@@ -14,6 +14,8 @@ constexpr double kPenWidth = 1.5;
 constexpr double kDashOnPx = 5.0;
 constexpr double kDashOffPx = 7.0;
 constexpr int kFlowPeriodMs = 500;
+constexpr int kHoldFrameMs = 50;
+constexpr int kPulseFrameMs = 16;
 
 qint64 nowMs() {
     return QDateTime::currentMSecsSinceEpoch();
@@ -29,23 +31,40 @@ WireOverlay::WireOverlay(QWidget* stage, QWidget* parent) : QWidget(parent), m_s
         m_stage->installEventFilter(this);
         setGeometry(m_stage->rect());
     }
-    m_timer.setInterval(16);
+    m_timer.setInterval(kHoldFrameMs);
     connect(&m_timer, &QTimer::timeout, this, [this] {
         const qint64 now = nowMs();
+        bool pulseEnded = false;
         for (auto it = m_pulses.begin(); it != m_pulses.end();) {
             if (now - it.value().started >= it.value().ms) {
                 it = m_pulses.erase(it);
+                pulseEnded = true;
             } else {
                 ++it;
             }
         }
         updateTimer();
-        update();
+        if (pulseEnded) {
+            // Repaint the full overlay once so a wire whose pulse just ended
+            // returns to its dim look, even when it is not otherwise active.
+            update();
+            return;
+        }
+        // Repaint only the area of wires whose dashes are moving. If no
+        // active wire is visible, there is nothing to repaint.
+        const QRect dirty = animatedBounds();
+        if (dirty.isValid()) {
+            update(dirty);
+        }
     });
 }
 
 void WireOverlay::updateTimer() {
     const bool needed = !m_active.isEmpty() || !m_pulses.isEmpty();
+    const int interval = m_pulses.isEmpty() ? kHoldFrameMs : kPulseFrameMs;
+    if (m_timer.interval() != interval) {
+        m_timer.setInterval(interval);
+    }
     if (needed == m_timer.isActive()) {
         return;
     }
@@ -141,17 +160,15 @@ bool WireOverlay::eventFilter(QObject* watched, QEvent* event) {
     return QWidget::eventFilter(watched, event);
 }
 
-void WireOverlay::paintEvent(QPaintEvent* event) {
-    Q_UNUSED(event);
+QList<WireOverlay::WirePath> WireOverlay::visibleWirePaths() const {
+    QList<WirePath> result;
     if (!m_stage || !m_board || !m_board->isVisible()) {
-        return;
+        return result;
     }
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing, true);
     const QPoint boardPos = m_board->mapTo(m_stage, QPoint(0, 0));
     const QSize boardSize = m_board->size();
     if (boardSize.isEmpty()) {
-        return;
+        return result;
     }
     struct VisibleWire {
         const Wire* wire = nullptr;
@@ -187,7 +204,6 @@ void WireOverlay::paintEvent(QPaintEvent* event) {
         }
     }
 
-    const qint64 now = nowMs();
     int leftSeen = 0;
     int rightSeen = 0;
     for (const VisibleWire& item : visibleWires) {
@@ -204,7 +220,55 @@ void WireOverlay::paintEvent(QPaintEvent* event) {
 
         QPainterPath path(QPointF(x1, y1));
         path.cubicTo(QPointF(mid, y1), QPointF(mid, y2), QPointF(x2, y2));
+        WirePath itemPath;
+        itemPath.wire = &wire;
+        itemPath.path = path;
+        itemPath.bounds = path.boundingRect()
+                              .adjusted(-4.0, -4.0, 4.0, 4.0)
+                              .toAlignedRect()
+                              .intersected(rect());
+        result.append(itemPath);
+    }
+    return result;
+}
 
+QRect WireOverlay::animatedBounds() const {
+    QRect bounds;
+    if (!m_stage || !m_board || !m_board->isVisible()) {
+        return bounds;
+    }
+    const qint64 now = nowMs();
+    const QList<WirePath> paths = visibleWirePaths();
+    for (const WirePath& item : paths) {
+        if (!item.wire) {
+            continue;
+        }
+        bool active = m_active.contains(item.wire->name);
+        if (!active) {
+            const auto it = m_pulses.constFind(item.wire->name);
+            active = it != m_pulses.constEnd() && now - it.value().started < it.value().ms;
+        }
+        if (active && !item.bounds.isEmpty()) {
+            bounds = bounds.isNull() ? item.bounds : bounds.united(item.bounds);
+        }
+    }
+    return bounds;
+}
+
+void WireOverlay::paintEvent(QPaintEvent* event) {
+    Q_UNUSED(event);
+    if (!m_stage || !m_board || !m_board->isVisible()) {
+        return;
+    }
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const qint64 now = nowMs();
+    const QList<WirePath> paths = visibleWirePaths();
+    for (const WirePath& item : paths) {
+        if (!item.wire) {
+            continue;
+        }
+        const Wire& wire = *item.wire;
         const auto it = m_pulses.constFind(wire.name);
         const bool active = m_active.contains(wire.name) ||
             (it != m_pulses.constEnd() && now - it.value().started < it.value().ms);
@@ -219,6 +283,6 @@ void WireOverlay::paintEvent(QPaintEvent* event) {
             const double cycle = double(now % kFlowPeriodMs) / kFlowPeriodMs;
             pen.setDashOffset(-cycle * ((kDashOnPx + kDashOffPx) / kPenWidth));
         }
-        painter.strokePath(path, pen);
+        painter.strokePath(item.path, pen);
     }
 }

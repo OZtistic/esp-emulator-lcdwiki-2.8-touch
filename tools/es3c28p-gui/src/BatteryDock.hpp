@@ -4,6 +4,7 @@
 #include "BatteryState.hpp"
 
 #include <QList>
+#include <QString>
 
 class QComboBox;
 class QLabel;
@@ -27,6 +28,10 @@ public:
     int loadMa() const;
     int restMv() const;
     int resistanceMOhm() const;
+    QString samplesCsv() const;
+    bool saveSamplesCsv(const QString& path) const;
+    bool saveCustomProfile(const QString& name, int mv, int mohm);
+    bool deleteCustomProfile(const QString& name);
 
 signals:
     void voltageRequested(int mv);
@@ -38,12 +43,22 @@ private slots:
     void onSliderChanged(int mv);
     void onSagStepTimeout();
     void onSagTestTimeout();
+    void onSaveSamplesClicked();
+    void onSaveProfileClicked();
+    void onDeleteProfileClicked();
 
 private:
     void updateSummary();
     void updateRestLabel();
+    void updateHealth();
     void setModelCustom();
     void syncModelSelection();
+    void applyModelIndex(int index);
+    void loadCustomProfiles();
+    void persistCustomProfiles() const;
+    void rebuildModelBox();
+    int modelIndexFor(int mv, int mohm) const;
+    int profileIndex(const QString& name) const;
     void startSagTest();
     void cancelSagTest();
     void handleSagReading(const BatteryReading& reading);
@@ -59,6 +74,18 @@ private:
         int dropMv = 0;
         int resistanceMohm = 0;
     };
+    struct Sample {
+        QString time;
+        int batteryMv = 0;
+        int adcMv = 0;
+        int loadMa = 0;
+        QString model;
+    };
+    struct BatteryProfile {
+        QString name;
+        int mv = 0;
+        int mohm = 0;
+    };
     static constexpr int kMinMv = 3000;
     static constexpr int kMaxMv = 4200;
     static constexpr int kDefaultMv = 3700;
@@ -67,6 +94,12 @@ private:
     static constexpr int kWifiTxLoadMa = 355;
     static constexpr int kMaxResistanceMohm = 500;
     static constexpr int kMaxSamples = 6;
+    static constexpr int kMaxProfiles = 16;
+    static constexpr int kMaxProfileNameLength = 40;
+    static constexpr int kWarnLowMv = 3300;
+    static constexpr int kFaultLowMv = 3000;
+    static constexpr int kWarnDropMv = 100;
+    static constexpr int kFaultDropMv = 150;
 
     QComboBox* m_powerBox = nullptr;
     QComboBox* m_modelBox = nullptr;
@@ -76,7 +109,11 @@ private:
     QPushButton* m_idleButton = nullptr;
     QPushButton* m_wifiButton = nullptr;
     QPushButton* m_sagButton = nullptr;
+    QPushButton* m_saveSamplesButton = nullptr;
+    QPushButton* m_saveProfileButton = nullptr;
+    QPushButton* m_deleteProfileButton = nullptr;
     QLabel* m_sagLabel = nullptr;
+    QLabel* m_statusLabel = nullptr;
     QLabel* m_setLabel = nullptr;
     QLabel* m_loadLabel = nullptr;
     QLabel* m_batteryLabel = nullptr;
@@ -91,6 +128,8 @@ private:
     QTimer* m_sagTimer = nullptr;
     QTimer* m_sagTimeoutTimer = nullptr;
     QList<SagResult> m_sagResults;
+    QList<Sample> m_sampleLog;
+    QList<BatteryProfile> m_profiles;
     bool m_connected = false;
     bool m_sagActive = false;
     int m_sagIndex = 0;
@@ -102,4 +141,5 @@ private:
     int m_lastBatteryMv = -1;
     int m_lastAdcMv = -1;
     int m_lastDropMv = -1;
+    QString m_healthText;
 };

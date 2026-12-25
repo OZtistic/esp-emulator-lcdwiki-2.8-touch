@@ -21,6 +21,8 @@ QLabel[cardTitle="true"] { font-size: 13px; font-weight: 600; }
 QLabel[cardSub="true"] { color: #5c6172; font-family: "Consolas"; font-size: 11px; }
 QLabel[cardSummary="true"] { color: #8a8fa1; font-size: 11px; }
 QLabel[muted="true"] { color: #8a8fa1; }
+QLabel[batteryHealth="warning"] { color: #ffb454; font-weight: 600; }
+QLabel[batteryHealth="fault"] { color: #ff8080; font-weight: 600; }
 QLabel[hint="true"] { color: #8a8fa1; font-size: 12px; }
 QLabel[pill="true"] { background-color: #1d2029; border: 1px solid #272b37; border-radius: 11px;
                        padding: 3px 10px; color: #8a8fa1; }

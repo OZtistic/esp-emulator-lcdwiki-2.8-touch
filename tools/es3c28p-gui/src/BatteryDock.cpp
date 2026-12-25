@@ -1,14 +1,25 @@
 #include "BatteryDock.hpp"
 
 #include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
-#include <QTime>
+#include <QStandardPaths>
+#include <QStyle>
+#include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtGlobal>
@@ -35,21 +46,12 @@ constexpr int kSagStepCount = int(sizeof(kSagLoadSteps) / sizeof(kSagLoadSteps[0
 constexpr int kSagStepMs = 80;
 constexpr int kSagTimeoutMs = 2000;
 
-// The preset index for this rest voltage and resistance, or Custom.
-int modelIndexFor(int mv, int mohm) {
-    for (int i = 0; i < kModelCount; ++i) {
-        if (kBatteryModels[i].mv == mv && kBatteryModels[i].mohm == mohm) {
-            return i;
-        }
-    }
-    return kModelCount;
-}
-
 } // namespace
 
 BatteryDock::BatteryDock(QWidget* parent)
     : CollapsibleCard(tr("Battery"), tr("ADC · GPIO 9"), parent) {
     setObjectName(QStringLiteral("BatteryDock"));
+    loadCustomProfiles();
     QVBoxLayout* layout = bodyLayout();
 
     m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
@@ -81,6 +83,13 @@ BatteryDock::BatteryDock(QWidget* parent)
     dropRow->addWidget(m_setLabel);
     detailsLayout->addLayout(dropRow);
 
+    m_statusLabel = new QLabel(tr("Status: -"), m_details);
+    m_statusLabel->setObjectName(QStringLiteral("BatteryStatus"));
+    m_statusLabel->setToolTip(
+        tr("Battery health: warning at 3.30 V or lower, or 100 mV or more drop; "
+           "fault at 3.00 V or lower, or 150 mV or more drop."));
+    detailsLayout->addWidget(m_statusLabel);
+
     QHBoxLayout* powerRow = new QHBoxLayout();
     QLabel* powerLabel = new QLabel(tr("Power"), m_details);
     powerLabel->setProperty("muted", true);
@@ -97,14 +106,28 @@ BatteryDock::BatteryDock(QWidget* parent)
     modelLabel->setProperty("muted", true);
     m_modelBox = new QComboBox(m_details);
     m_modelBox->setObjectName(QStringLiteral("BatteryModelBox"));
-    for (const BatteryModel& model : kBatteryModels) {
-        m_modelBox->addItem(tr(model.label));
-    }
-    m_modelBox->addItem(tr("Custom"));
-    m_modelBox->setToolTip(tr("Battery model preset. Sets rest voltage and internal resistance. The selector follows reported values and shows Custom when they do not match a preset."));
+    rebuildModelBox();
+    m_modelBox->setToolTip(tr("Battery model preset or saved profile. Sets rest voltage and internal resistance. The selector follows reported values and shows Custom when they do not match a preset or saved profile."));
     modelRow->addWidget(modelLabel);
     modelRow->addWidget(m_modelBox, 1);
     detailsLayout->addLayout(modelRow);
+
+    QHBoxLayout* profileRow = new QHBoxLayout();
+    profileRow->setSpacing(6);
+    m_saveProfileButton = new QPushButton(tr("Save profile..."), m_details);
+    m_saveProfileButton->setObjectName(QStringLiteral("BatterySaveProfileButton"));
+    m_saveProfileButton->setProperty("small", true);
+    m_saveProfileButton->setAutoDefault(false);
+    m_saveProfileButton->setToolTip(tr("Save the current rest voltage and internal resistance as a named profile in settings."));
+    m_deleteProfileButton = new QPushButton(tr("Delete profile"), m_details);
+    m_deleteProfileButton->setObjectName(QStringLiteral("BatteryDeleteProfileButton"));
+    m_deleteProfileButton->setProperty("small", true);
+    m_deleteProfileButton->setAutoDefault(false);
+    m_deleteProfileButton->setToolTip(tr("Delete the selected saved battery profile from settings."));
+    profileRow->addWidget(m_saveProfileButton);
+    profileRow->addWidget(m_deleteProfileButton);
+    profileRow->addStretch(1);
+    detailsLayout->addLayout(profileRow);
 
     QLabel* restLabel = new QLabel(tr("Rest"), m_details);
     restLabel->setProperty("muted", true);
@@ -174,9 +197,19 @@ BatteryDock::BatteryDock(QWidget* parent)
     m_sagLabel->setToolTip(tr("Measured voltage drop and internal resistance from the last sag test."));
     detailsLayout->addWidget(m_sagLabel);
 
+    QHBoxLayout* samplesHeader = new QHBoxLayout();
+    samplesHeader->setSpacing(6);
     QLabel* samplesLabel = new QLabel(tr("Recent samples (battery / ADC)"), m_details);
     samplesLabel->setProperty("muted", true);
-    detailsLayout->addWidget(samplesLabel);
+    m_saveSamplesButton = new QPushButton(tr("Save CSV..."), m_details);
+    m_saveSamplesButton->setObjectName(QStringLiteral("BatterySaveSamplesButton"));
+    m_saveSamplesButton->setProperty("small", true);
+    m_saveSamplesButton->setAutoDefault(false);
+    m_saveSamplesButton->setToolTip(tr("Save all battery samples from this run as CSV: time, battery mV, ADC mV, load mA, and selected model."));
+    samplesHeader->addWidget(samplesLabel);
+    samplesHeader->addStretch(1);
+    samplesHeader->addWidget(m_saveSamplesButton);
+    detailsLayout->addLayout(samplesHeader);
     m_samples = new QListWidget(m_details);
     m_samples->setMaximumHeight(110);
     m_samples->setFocusPolicy(Qt::NoFocus);
@@ -213,14 +246,8 @@ BatteryDock::BatteryDock(QWidget* parent)
             });
     connect(m_modelBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int index) {
-                if (index < 0 || index >= m_modelBox->count() - 1) {
-                    return;
-                }
-                const BatteryModel& model = kBatteryModels[index];
-                m_applyingModel = true;
-                m_slider->setValue(model.mv);
-                m_resistanceBox->setValue(model.mohm);
-                m_applyingModel = false;
+                applyModelIndex(index);
+                updateControlsEnabled();
             });
     connect(m_slider, &QSlider::valueChanged, this, &BatteryDock::onSliderChanged);
     connect(m_loadSlider, &QSlider::valueChanged, this, [this](int ma) {
@@ -247,6 +274,9 @@ BatteryDock::BatteryDock(QWidget* parent)
         m_loadSlider->setValue(kWifiTxLoadMa);
     });
     connect(m_sagButton, &QPushButton::clicked, this, &BatteryDock::startSagTest);
+    connect(m_saveSamplesButton, &QPushButton::clicked, this, &BatteryDock::onSaveSamplesClicked);
+    connect(m_saveProfileButton, &QPushButton::clicked, this, &BatteryDock::onSaveProfileClicked);
+    connect(m_deleteProfileButton, &QPushButton::clicked, this, &BatteryDock::onDeleteProfileClicked);
 
     setConnected(false);
     m_applyingModel = true;
@@ -271,16 +301,282 @@ int BatteryDock::resistanceMOhm() const {
     return m_resistanceBox ? m_resistanceBox->value() : kBatteryModels[0].mohm;
 }
 
+QString BatteryDock::samplesCsv() const {
+    const auto field = [](const QString& value) {
+        if (!value.contains(QLatin1Char(',')) && !value.contains(QLatin1Char('"')) &&
+            !value.contains(QLatin1Char('\n')) && !value.contains(QLatin1Char('\r'))) {
+            return value;
+        }
+        QString quoted = value;
+        quoted.replace(QStringLiteral("\""), QStringLiteral("\"\""));
+        return QStringLiteral("\"") + quoted + QStringLiteral("\"");
+    };
+    QString out = QStringLiteral("time,battery_mv,adc_mv,load_ma,model\n");
+    for (const Sample& sample : m_sampleLog) {
+        out += field(sample.time) + QLatin1Char(',') +
+               QString::number(sample.batteryMv) + QLatin1Char(',') +
+               QString::number(sample.adcMv) + QLatin1Char(',') +
+               QString::number(sample.loadMa) + QLatin1Char(',') +
+               field(sample.model) + QLatin1Char('\n');
+    }
+    return out;
+}
+
+bool BatteryDock::saveSamplesCsv(const QString& path) const {
+    if (path.isEmpty()) {
+        return false;
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    const QByteArray bytes = samplesCsv().toUtf8();
+    if (file.write(bytes) != bytes.size()) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
+}
+
+int BatteryDock::profileIndex(const QString& name) const {
+    for (int i = 0; i < m_profiles.size(); ++i) {
+        if (m_profiles[i].name == name) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int BatteryDock::modelIndexFor(int mv, int mohm) const {
+    for (int i = 0; i < kModelCount; ++i) {
+        if (kBatteryModels[i].mv == mv && kBatteryModels[i].mohm == mohm) {
+            return i;
+        }
+    }
+    for (int i = 0; i < m_profiles.size(); ++i) {
+        if (m_profiles[i].mv == mv && m_profiles[i].mohm == mohm) {
+            return kModelCount + i;
+        }
+    }
+    return kModelCount + int(m_profiles.size());
+}
+
+void BatteryDock::loadCustomProfiles() {
+    m_profiles.clear();
+    QSettings store;
+    const int count = store.beginReadArray(QStringLiteral("battery/profiles"));
+    for (int i = 0; i < count && m_profiles.size() < kMaxProfiles; ++i) {
+        store.setArrayIndex(i);
+        const QString name = store.value(QStringLiteral("name")).toString().trimmed();
+        const int mv = store.value(QStringLiteral("mv"), -1).toInt();
+        const int mohm = store.value(QStringLiteral("mohm"), -1).toInt();
+        if (name.isEmpty() || name.size() > kMaxProfileNameLength || mv < kMinMv ||
+            mv > kMaxMv || mohm < 0 || mohm > kMaxResistanceMohm ||
+            profileIndex(name) >= 0 || name == tr("Custom")) {
+            continue;
+        }
+        bool reserved = false;
+        for (const BatteryModel& model : kBatteryModels) {
+            if (name == tr(model.label)) {
+                reserved = true;
+                break;
+            }
+        }
+        if (!reserved) {
+            m_profiles.append({name, mv, mohm});
+        }
+    }
+    store.endArray();
+}
+
+void BatteryDock::persistCustomProfiles() const {
+    QSettings store;
+    store.remove(QStringLiteral("battery/profiles"));
+    store.beginWriteArray(QStringLiteral("battery/profiles"));
+    for (int i = 0; i < m_profiles.size(); ++i) {
+        store.setArrayIndex(i);
+        store.setValue(QStringLiteral("name"), m_profiles[i].name);
+        store.setValue(QStringLiteral("mv"), m_profiles[i].mv);
+        store.setValue(QStringLiteral("mohm"), m_profiles[i].mohm);
+    }
+    store.endArray();
+    store.sync();
+}
+
+void BatteryDock::rebuildModelBox() {
+    if (!m_modelBox) {
+        return;
+    }
+    const QSignalBlocker blocker(m_modelBox);
+    m_modelBox->clear();
+    for (const BatteryModel& model : kBatteryModels) {
+        m_modelBox->addItem(tr(model.label));
+    }
+    for (const BatteryProfile& profile : m_profiles) {
+        m_modelBox->addItem(profile.name);
+        m_modelBox->setItemData(m_modelBox->count() - 1,
+                                tr("%1 mV / %2 mOhm").arg(profile.mv).arg(profile.mohm),
+                                Qt::ToolTipRole);
+    }
+    m_modelBox->addItem(tr("Custom"));
+    if (m_deleteProfileButton) {
+        const int index = m_modelBox->currentIndex();
+        const bool customSelected =
+            index >= kModelCount && index < kModelCount + m_profiles.size();
+        m_deleteProfileButton->setEnabled(m_connected && !m_sagActive && customSelected);
+    }
+}
+
+bool BatteryDock::saveCustomProfile(const QString& name, int mv, int mohm) {
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty() || trimmed.size() > kMaxProfileNameLength || mv < kMinMv ||
+        mv > kMaxMv || mohm < 0 || mohm > kMaxResistanceMohm || trimmed == tr("Custom")) {
+        return false;
+    }
+    for (const BatteryModel& model : kBatteryModels) {
+        if (trimmed == tr(model.label)) {
+            return false;
+        }
+    }
+    int index = profileIndex(trimmed);
+    if (index >= 0) {
+        m_profiles[index].mv = mv;
+        m_profiles[index].mohm = mohm;
+    } else {
+        if (m_profiles.size() >= kMaxProfiles) {
+            return false;
+        }
+        m_profiles.append({trimmed, mv, mohm});
+        index = m_profiles.size() - 1;
+    }
+    persistCustomProfiles();
+    m_applyingModel = true;
+    if (m_restMv != mv) {
+        m_slider->setValue(mv);
+    } else {
+        updateRestLabel();
+    }
+    if (m_resistanceBox->value() != mohm) {
+        m_resistanceBox->setValue(mohm);
+    }
+    m_applyingModel = false;
+    rebuildModelBox();
+    {
+        const QSignalBlocker blocker(m_modelBox);
+        m_modelBox->setCurrentIndex(kModelCount + index);
+    }
+    updateControlsEnabled();
+    return true;
+}
+
+bool BatteryDock::deleteCustomProfile(const QString& name) {
+    const QString trimmed = name.trimmed();
+    const int index = profileIndex(trimmed);
+    if (index < 0) {
+        return false;
+    }
+    QString selectedProfile;
+    const int current = m_modelBox->currentIndex();
+    if (current >= kModelCount && current < kModelCount + m_profiles.size()) {
+        selectedProfile = m_profiles[current - kModelCount].name;
+    }
+    m_profiles.removeAt(index);
+    persistCustomProfiles();
+    rebuildModelBox();
+    int nextIndex;
+    if (!selectedProfile.isEmpty() && selectedProfile != trimmed &&
+        profileIndex(selectedProfile) >= 0) {
+        nextIndex = kModelCount + profileIndex(selectedProfile);
+    } else {
+        nextIndex = modelIndexFor(m_restMv, m_resistanceBox->value());
+    }
+    nextIndex = qBound(0, nextIndex, m_modelBox->count() - 1);
+    {
+        const QSignalBlocker blocker(m_modelBox);
+        m_modelBox->setCurrentIndex(nextIndex);
+    }
+    updateControlsEnabled();
+    return true;
+}
+
+void BatteryDock::applyModelIndex(int index) {
+    if (index < 0) {
+        return;
+    }
+    int mv = 0;
+    int mohm = 0;
+    if (index < kModelCount) {
+        mv = kBatteryModels[index].mv;
+        mohm = kBatteryModels[index].mohm;
+    } else if (index - kModelCount < m_profiles.size()) {
+        const BatteryProfile& profile = m_profiles[index - kModelCount];
+        mv = profile.mv;
+        mohm = profile.mohm;
+    } else {
+        return;
+    }
+    m_applyingModel = true;
+    m_slider->setValue(mv);
+    m_resistanceBox->setValue(mohm);
+    m_applyingModel = false;
+}
+
+void BatteryDock::updateHealth() {
+    if (!m_statusLabel) {
+        return;
+    }
+    const bool hasReading = m_lastBatteryMv >= 0 && m_lastAdcMv >= 0;
+    const bool lowVoltage = hasReading && m_lastBatteryMv <= kWarnLowMv;
+    const bool faultVoltage = hasReading && m_lastBatteryMv <= kFaultLowMv;
+    const bool highDrop = hasReading && m_lastDropMv >= kWarnDropMv;
+    const bool faultDrop = hasReading && m_lastDropMv >= kFaultDropMv;
+    QStringList reasons;
+    if (lowVoltage) {
+        reasons.append(tr("low cell voltage"));
+    }
+    if (highDrop) {
+        reasons.append(tr("high voltage drop"));
+    }
+    QString text;
+    QString property;
+    m_healthText.clear();
+    if (!hasReading) {
+        text = tr("Status: -");
+    } else if (reasons.isEmpty()) {
+        text = tr("Status: OK");
+        property = QStringLiteral("ok");
+    } else {
+        const bool fault = faultVoltage || faultDrop;
+        m_healthText = (fault ? tr("Fault: ") : tr("Warning: ")) +
+                       reasons.join(QStringLiteral(", "));
+        text = m_healthText;
+        property = fault ? QStringLiteral("fault") : QStringLiteral("warning");
+    }
+    if (m_statusLabel->text() != text) {
+        m_statusLabel->setText(text);
+    }
+    if (m_statusLabel->property("batteryHealth").toString() != property) {
+        m_statusLabel->setProperty("batteryHealth", property);
+        m_statusLabel->style()->unpolish(m_statusLabel);
+        m_statusLabel->style()->polish(m_statusLabel);
+    }
+}
+
 void BatteryDock::updateSummary() {
+    updateHealth();
     if (m_lastBatteryMv < 0 || m_lastAdcMv < 0) {
         return;
     }
     const QString source = m_powerBox->currentIndex() == 1 ? tr("Battery") : tr("USB power");
-    setSummary(tr("%1 · %2 mV · ADC %3 mV · %4 mA")
-                   .arg(source)
-                   .arg(m_lastBatteryMv)
-                   .arg(m_lastAdcMv)
-                   .arg(m_loadSlider->value()));
+    QString summary = tr("%1 · %2 mV · ADC %3 mV · %4 mA")
+                          .arg(source)
+                          .arg(m_lastBatteryMv)
+                          .arg(m_lastAdcMv)
+                          .arg(m_loadSlider->value());
+    if (!m_healthText.isEmpty()) {
+        summary = m_healthText + QStringLiteral(" · ") + summary;
+    }
+    setSummary(summary);
 }
 
 void BatteryDock::setModelCustom() {
@@ -296,11 +592,28 @@ void BatteryDock::syncModelSelection() {
     if (!m_modelBox || !m_resistanceBox) {
         return;
     }
-    const int index = modelIndexFor(m_restMv, m_resistanceBox->value());
+    const int current = m_modelBox->currentIndex();
+    bool currentMatches = false;
+    if (current >= 0 && current < kModelCount) {
+        currentMatches = kBatteryModels[current].mv == m_restMv &&
+                         kBatteryModels[current].mohm == m_resistanceBox->value();
+    } else {
+        const int profile = current - kModelCount;
+        if (profile >= 0 && profile < m_profiles.size()) {
+            currentMatches = m_profiles[profile].mv == m_restMv &&
+                             m_profiles[profile].mohm == m_resistanceBox->value();
+        }
+    }
+    // Keep a matching selected preset or profile, even when both have the
+    // same pair of values. Otherwise the selector jumps to the preset.
+    const int index = currentMatches
+        ? current
+        : modelIndexFor(m_restMv, m_resistanceBox->value());
     if (m_modelBox->currentIndex() != index) {
         const QSignalBlocker blocker(m_modelBox);
         m_modelBox->setCurrentIndex(index);
     }
+    updateControlsEnabled();
 }
 
 void BatteryDock::updateRestLabel() {
@@ -331,6 +644,12 @@ void BatteryDock::updateControlsEnabled() {
     m_idleButton->setEnabled(enabled);
     m_wifiButton->setEnabled(enabled);
     m_sagButton->setEnabled(enabled);
+    m_saveSamplesButton->setEnabled(enabled);
+    m_saveProfileButton->setEnabled(enabled);
+    const int modelIndex = m_modelBox->currentIndex();
+    const bool customSelected =
+        modelIndex >= kModelCount && modelIndex < kModelCount + m_profiles.size();
+    m_deleteProfileButton->setEnabled(enabled && customSelected);
 }
 
 void BatteryDock::setConnected(bool connected) {
@@ -347,9 +666,11 @@ void BatteryDock::setConnected(bool connected) {
         m_adcLabel->setText(tr("ADC: -"));
         m_dropLabel->setText(tr("Drop: -"));
         m_samples->clear();
+        m_sampleLog.clear();
         m_lastBatteryMv = -1;
         m_lastAdcMv = -1;
         m_lastDropMv = -1;
+        updateHealth();
         setSummary(tr("Press Start"));
     }
     updateControlsEnabled();
@@ -373,6 +694,74 @@ void BatteryDock::reset() {
     m_modelPending = false;
     m_sagResults.clear();
     m_sagLabel->setText(tr("Sag test: not run"));
+}
+
+void BatteryDock::onSaveSamplesClicked() {
+    if (!m_connected) {
+        return;
+    }
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    if (dir.isEmpty()) {
+        dir = QDir::homePath();
+    }
+    const QString defaultPath = QDir(dir).filePath(
+        tr("battery-samples-%1.csv")
+            .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
+    QString path = QFileDialog::getSaveFileName(this, tr("Save battery samples"),
+                                                defaultPath,
+                                                tr("CSV files (*.csv);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    if (QFileInfo(path).suffix().isEmpty()) {
+        path += QStringLiteral(".csv");
+    }
+    if (!saveSamplesCsv(path)) {
+        QMessageBox::warning(this, tr("Save battery samples"),
+                             tr("Could not save %1.").arg(path));
+    }
+}
+
+void BatteryDock::onSaveProfileClicked() {
+    if (!m_connected) {
+        return;
+    }
+    bool ok = false;
+    const QString suggestion =
+        tr("Custom %1 mV %2 mOhm").arg(m_restMv).arg(m_resistanceBox->value());
+    const QString name = QInputDialog::getText(this, tr("Save battery profile"),
+                                               tr("Profile name:"), QLineEdit::Normal,
+                                               suggestion, &ok)
+                             .trimmed();
+    if (!ok) {
+        return;
+    }
+    if (!saveCustomProfile(name, m_restMv, m_resistanceBox->value())) {
+        QMessageBox::warning(
+            this, tr("Save battery profile"),
+            tr("Enter a new name up to %1 characters (not a preset or Custom). "
+               "Voltage must be %2 to %3 mV and resistance %4 to %5 mOhm. "
+               "At most %6 profiles are saved.")
+                .arg(kMaxProfileNameLength)
+                .arg(kMinMv)
+                .arg(kMaxMv)
+                .arg(0)
+                .arg(kMaxResistanceMohm)
+                .arg(kMaxProfiles));
+    }
+}
+
+void BatteryDock::onDeleteProfileClicked() {
+    const int index = m_modelBox->currentIndex();
+    if (index < kModelCount || index >= kModelCount + m_profiles.size()) {
+        return;
+    }
+    const QString name = m_profiles[index - kModelCount].name;
+    if (QMessageBox::question(this, tr("Delete battery profile"),
+                              tr("Delete \"%1\"?").arg(name)) != QMessageBox::Yes) {
+        return;
+    }
+    deleteCustomProfile(name);
 }
 
 void BatteryDock::applySagLoad(int ma) {
@@ -555,9 +944,13 @@ void BatteryDock::setReadback(const BatteryReading& reading) {
             const QSignalBlocker blocker(m_slider);
             m_slider->setValue(reading.batteryMv);
         }
+        const QDateTime sampleTime = QDateTime::currentDateTime();
+        const QString sampleModel = m_modelBox ? m_modelBox->currentText() : QString();
+        m_sampleLog.append({sampleTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")),
+                            reading.batteryMv, reading.adcMv, reading.loadMa, sampleModel});
         const QString sample =
             QStringLiteral("%1  %2 / %3 mV")
-                .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")))
+                .arg(sampleTime.toString(QStringLiteral("HH:mm:ss")))
                 .arg(reading.batteryMv)
                 .arg(reading.adcMv);
         m_samples->insertItem(0, sample);

@@ -1226,6 +1226,240 @@ int main(int argc, char** argv) {
             CHECK(cardSummary(&dock) == QStringLiteral("Press Start"));
         }
     }
+    // Battery samples export as CSV with time, voltages, load, and model.
+    {
+        BatteryDock csvDock;
+        csvDock.setConnected(true);
+        QPushButton* csvButton = csvDock.findChild<QPushButton*>(
+            QStringLiteral("BatterySaveSamplesButton"));
+        CHECK(csvButton != nullptr);
+        CHECK(csvButton && csvButton->isEnabled());
+        BatteryReading csvReading;
+        csvReading.batteryMv = 3694;
+        csvReading.adcMv = 1847;
+        csvReading.ocvMv = 3700;
+        csvReading.loadMa = 40;
+        csvReading.dropMv = 6;
+        csvReading.resistanceMOhm = 150;
+        csvDock.setReadback(csvReading);
+        const QString quotedName = QStringLiteral("Aged, \"cell\"");
+        CHECK(csvDock.saveCustomProfile(quotedName, 4100, 320));
+        BatteryReading quotedReading;
+        quotedReading.batteryMv = 4100;
+        quotedReading.adcMv = 2050;
+        quotedReading.ocvMv = 4100;
+        quotedReading.dropMv = 0;
+        quotedReading.resistanceMOhm = 320;
+        csvDock.setReadback(quotedReading);
+        const QString csv = csvDock.samplesCsv();
+        CHECK(csv.startsWith(QStringLiteral("time,battery_mv,adc_mv,load_ma,model\n")));
+        CHECK(csv.contains(QStringLiteral(",3694,1847,40,1S Li-ion 3.7 V\n")));
+        CHECK(csv.contains(QStringLiteral(",4100,2050,0,\"Aged, \"\"cell\"\"\"\n")));
+        CHECK(csvDock.deleteCustomProfile(quotedName));
+        QTemporaryDir csvDir;
+        CHECK(csvDir.isValid());
+        const QString csvPath = csvDir.filePath(QStringLiteral("samples.csv"));
+        CHECK(csvDock.saveSamplesCsv(csvPath));
+        QFile csvFile(csvPath);
+        CHECK(csvFile.open(QIODevice::ReadOnly));
+        CHECK(QString::fromUtf8(csvFile.readAll()) == csv);
+        csvDock.setConnected(false);
+        CHECK(csvButton && !csvButton->isEnabled());
+        CHECK(csvDock.samplesCsv() ==
+              QStringLiteral("time,battery_mv,adc_mv,load_ma,model\n"));
+    }
+    // Low cell voltage and high voltage drop show warning and fault states in
+    // the card status and summary line.
+    {
+        BatteryDock healthDock;
+        healthDock.setConnected(true);
+        QLabel* status = healthDock.findChild<QLabel*>(QStringLiteral("BatteryStatus"));
+        CHECK(status != nullptr);
+        if (status) {
+            BatteryReading reading;
+            reading.batteryMv = 3700;
+            reading.adcMv = 1850;
+            reading.ocvMv = 3700;
+            reading.dropMv = 0;
+            reading.resistanceMOhm = 150;
+            healthDock.setReadback(reading);
+            CHECK(status->text() == QStringLiteral("Status: OK"));
+            CHECK(status->property("batteryHealth").toString() == QStringLiteral("ok"));
+            reading.batteryMv = 3301;
+            reading.adcMv = 1650;
+            reading.ocvMv = 3301;
+            reading.dropMv = 99;
+            healthDock.setReadback(reading);
+            CHECK(status->text() == QStringLiteral("Status: OK"));
+            reading.batteryMv = 3300;
+            reading.adcMv = 1650;
+            reading.ocvMv = 3300;
+            reading.dropMv = 0;
+            healthDock.setReadback(reading);
+            CHECK(status->text() == QStringLiteral("Warning: low cell voltage"));
+            CHECK(status->property("batteryHealth").toString() == QStringLiteral("warning"));
+            CHECK(cardSummary(&healthDock).startsWith(
+                QStringLiteral("Warning: low cell voltage · ")));
+            reading.batteryMv = 3001;
+            reading.adcMv = 1500;
+            reading.ocvMv = 3001;
+            healthDock.setReadback(reading);
+            CHECK(status->text() == QStringLiteral("Warning: low cell voltage"));
+            reading.batteryMv = 3000;
+            reading.adcMv = 1500;
+            reading.ocvMv = 3000;
+            healthDock.setReadback(reading);
+            CHECK(status->text() == QStringLiteral("Fault: low cell voltage"));
+            CHECK(status->property("batteryHealth").toString() == QStringLiteral("fault"));
+            CHECK(cardSummary(&healthDock).startsWith(
+                QStringLiteral("Fault: low cell voltage · ")));
+            reading.batteryMv = 3700;
+            reading.adcMv = 1850;
+            reading.ocvMv = 3700;
+            reading.dropMv = 99;
+            healthDock.setReadback(reading);
+            CHECK(status->text() == QStringLiteral("Status: OK"));
+            reading.dropMv = 100;
+            healthDock.setReadback(reading);
+            CHECK(status->text() == QStringLiteral("Warning: high voltage drop"));
+            CHECK(cardSummary(&healthDock).startsWith(
+                QStringLiteral("Warning: high voltage drop · ")));
+            reading.dropMv = 149;
+            healthDock.setReadback(reading);
+            CHECK(status->text() == QStringLiteral("Warning: high voltage drop"));
+            reading.dropMv = 150;
+            healthDock.setReadback(reading);
+            CHECK(status->text() == QStringLiteral("Fault: high voltage drop"));
+            reading.batteryMv = 3200;
+            reading.adcMv = 1600;
+            reading.ocvMv = 3200;
+            healthDock.setReadback(reading);
+            CHECK(status->text() ==
+                  QStringLiteral("Fault: low cell voltage, high voltage drop"));
+            CHECK(cardSummary(&healthDock).startsWith(
+                QStringLiteral("Fault: low cell voltage, high voltage drop · ")));
+            healthDock.reset();
+            CHECK(status->text() == QStringLiteral("Status: -"));
+            CHECK(status->property("batteryHealth").toString().isEmpty());
+            CHECK(cardSummary(&healthDock) == QStringLiteral("Press Start"));
+        }
+    }
+    // Saved Custom battery profiles persist in settings, apply their pair, and
+    // stay saved across reset until deleted.
+    {
+        const QString profileName = QStringLiteral("Aged 4200 test");
+        {
+            BatteryDock profileDock;
+            profileDock.setConnected(true);
+            QComboBox* profileModel =
+                profileDock.findChild<QComboBox*>(QStringLiteral("BatteryModelBox"));
+            QSlider* profileVoltage =
+                profileDock.findChild<QSlider*>(QStringLiteral("BatteryVoltageSlider"));
+            QSpinBox* profileResistance =
+                profileDock.findChild<QSpinBox*>(QStringLiteral("BatteryResistanceBox"));
+            QPushButton* saveProfile =
+                profileDock.findChild<QPushButton*>(QStringLiteral("BatterySaveProfileButton"));
+            QPushButton* deleteProfile =
+                profileDock.findChild<QPushButton*>(QStringLiteral("BatteryDeleteProfileButton"));
+            CHECK(profileModel && profileVoltage && profileResistance);
+            CHECK(saveProfile && deleteProfile);
+            CHECK(profileDock.saveCustomProfile(profileName, 4100, 320));
+            if (profileModel && profileVoltage && profileResistance) {
+                CHECK(profileModel->count() == 6);
+                CHECK(profileModel->findText(profileName) == 4);
+                CHECK(profileModel->currentText() == profileName);
+                CHECK(profileVoltage->value() == 4100);
+                CHECK(profileResistance->value() == 320);
+            }
+            CHECK(!profileDock.saveCustomProfile(QString(), 4100, 320));
+            CHECK(!profileDock.saveCustomProfile(QStringLiteral("Custom"), 4100, 320));
+            CHECK(!profileDock.saveCustomProfile(QStringLiteral("1S Li-ion 3.7 V"), 4100, 320));
+            CHECK(!profileDock.saveCustomProfile(QStringLiteral("Bad range"), 2900, 320));
+        }
+        {
+            BatteryDock reloaded;
+            reloaded.setConnected(true);
+            QComboBox* reloadedModel =
+                reloaded.findChild<QComboBox*>(QStringLiteral("BatteryModelBox"));
+            QSlider* reloadedVoltage =
+                reloaded.findChild<QSlider*>(QStringLiteral("BatteryVoltageSlider"));
+            QSpinBox* reloadedResistance =
+                reloaded.findChild<QSpinBox*>(QStringLiteral("BatteryResistanceBox"));
+            CHECK(reloadedModel && reloadedVoltage && reloadedResistance);
+            if (reloadedModel && reloadedVoltage && reloadedResistance) {
+                CHECK(reloadedModel->findText(profileName) == 4);
+                CHECK(reloadedModel->currentIndex() == 0);
+                reloadedModel->setCurrentIndex(4);
+                CHECK(reloadedVoltage->value() == 4100);
+                CHECK(reloadedResistance->value() == 320);
+                reloaded.reset();
+                CHECK(reloadedModel->findText(profileName) == 4);
+                CHECK(reloadedModel->currentIndex() == 0);
+                CHECK(reloadedVoltage->value() == 3700);
+                CHECK(reloadedResistance->value() == 150);
+                reloaded.setConnected(true);
+                BatteryReading profileReading;
+                profileReading.batteryMv = 4100;
+                profileReading.adcMv = 2050;
+                profileReading.ocvMv = 4100;
+                profileReading.dropMv = 0;
+                profileReading.resistanceMOhm = 320;
+                reloaded.setReadback(profileReading);
+                CHECK(reloadedModel->currentText() == profileName);
+                CHECK(reloaded.saveCustomProfile(profileName, 4050, 280));
+                CHECK(reloadedModel->count() == 6);
+                CHECK(reloadedModel->currentText() == profileName);
+                CHECK(reloadedVoltage->value() == 4050);
+                CHECK(reloadedResistance->value() == 280);
+                CHECK(reloaded.deleteCustomProfile(profileName));
+                CHECK(reloadedModel->findText(profileName) < 0);
+                CHECK(reloadedModel->count() == 5);
+            }
+        }
+        {
+            BatteryDock matching;
+            matching.setConnected(true);
+            QComboBox* matchingModel =
+                matching.findChild<QComboBox*>(QStringLiteral("BatteryModelBox"));
+            QPushButton* matchingDelete =
+                matching.findChild<QPushButton*>(QStringLiteral("BatteryDeleteProfileButton"));
+            const QString matchName = QStringLiteral("Preset match test");
+            CHECK(matching.saveCustomProfile(matchName, 3700, 500));
+            CHECK(matchingModel && matchingDelete);
+            if (matchingModel && matchingDelete) {
+                CHECK(matchingModel->currentText() == matchName);
+                CHECK(matchingDelete->isEnabled());
+                const int profileIndex = matchingModel->findText(matchName);
+                CHECK(profileIndex == 4);
+                BatteryReading reading;
+                reading.batteryMv = 3700;
+                reading.adcMv = 1850;
+                reading.ocvMv = 3700;
+                reading.dropMv = 0;
+                reading.resistanceMOhm = 500;
+                matching.setReadback(reading);
+                CHECK(matchingModel->currentText() == matchName);
+                CHECK(matchingDelete->isEnabled());
+                matchingModel->setCurrentIndex(3);
+                matching.setReadback(reading);
+                CHECK(matchingModel->currentIndex() == 3);
+                CHECK(matchingModel->currentText() == QStringLiteral("1S Li-ion 500 mOhm"));
+                CHECK(!matchingDelete->isEnabled());
+                matchingModel->setCurrentIndex(profileIndex);
+                matching.setReadback(reading);
+                CHECK(matchingModel->currentText() == matchName);
+                CHECK(matchingDelete->isEnabled());
+                CHECK(matching.deleteCustomProfile(matchName));
+                CHECK(matchingModel->findText(matchName) < 0);
+                CHECK(matchingModel->currentIndex() == 3);
+                CHECK(!matchingDelete->isEnabled());
+            }
+        }
+        BatteryDock clean;
+        QComboBox* cleanModel =
+            clean.findChild<QComboBox*>(QStringLiteral("BatteryModelBox"));
+        CHECK(cleanModel && cleanModel->findText(profileName) < 0);
+    }
     // Sag test restores the saved Power and load on timeout and disconnect.
     {
         BatteryDock sagDock;
@@ -1430,9 +1664,12 @@ int main(int argc, char** argv) {
         CHECK(!testWires.isAnimating());
         testWires.setActive(QStringLiteral("battery"), true);
         CHECK(testWires.isAnimating());
+        CHECK(testWires.frameIntervalMs() == 50);
         testWires.pulse(QStringLiteral("battery"), 30);
+        CHECK(testWires.frameIntervalMs() == 16);
         spin(50);
         CHECK(testWires.isAnimating());
+        CHECK(testWires.frameIntervalMs() == 50);
         testWires.setActive(QStringLiteral("battery"), false);
         CHECK(!testWires.isAnimating());
         testWires.pulse(QStringLiteral("battery"), 20);
@@ -1801,6 +2038,52 @@ int main(int argc, char** argv) {
                attachControl.disconnects >= 1 && attachUart.disconnects >= 1;
     }));
     CHECK(waitUntil([&] { return !wires->isActive(QStringLiteral("battery")); }));
+
+    // Late replies after Stop do not change Battery, LED, codec, or display state.
+    CHECK(cardSummary(batteryCard) == QStringLiteral("Press Start"));
+    CHECK(cardSummary(ledCard) == QStringLiteral("Press Start"));
+    CHECK(cardSummary(audioCard) == QStringLiteral("Press Start"));
+    CHECK(cardSummary(displayCard) == QStringLiteral("Press Start"));
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onControlCommandReply", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral("part battery state")),
+        Q_ARG(QString, QStringLiteral(
+                       "ok battery_mv=3550 adc_mv=1775 ocv_mv=3550 load_ma=0 drop_mv=0 "
+                       "usb_power=true resistance_mohm=150"))));
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onControlCommandReply", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral("part led state")),
+        Q_ARG(QString, QStringLiteral("ok frames=7 pixels=3 0=#ff0000"))));
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onControlCommandReply", Qt::DirectConnection,
+        Q_ARG(QString, QStringLiteral("part codec state")),
+        Q_ARG(QString, QStringLiteral(
+                       "ok playing=true level-dbfs=-12 volume-db=-3 muted=false "
+                       "amplifier=true play-hz=16000 record-hz=16000 mic-enabled=true "
+                       "mic-muted=false tone-hz=440"))));
+    CHECK(cardSummary(batteryCard) == QStringLiteral("Press Start"));
+    CHECK(cardSummary(ledCard) == QStringLiteral("Press Start"));
+    CHECK(cardSummary(audioCard) == QStringLiteral("Press Start"));
+    CHECK(!wires->isActive(QStringLiteral("battery")));
+    CHECK(widgetHasText(ledCard, QStringLiteral("Press Start to run the demo.")));
+    CHECK(widgetHasText(audioCard, QStringLiteral("Press Start to run the demo.")));
+    CHECK(frameLabel->text() == QStringLiteral("Frame: -"));
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onFrameTiming", Qt::DirectConnection,
+        Q_ARG(double, 99.0), Q_ARG(double, 1.0), Q_ARG(int, 0), Q_ARG(int, 320)));
+    CHECK(cardSummary(displayCard) == QStringLiteral("Press Start"));
+    CHECK(frameLabel->text() == QStringLiteral("Frame: -"));
+    FrameUpdate lateFrame;
+    lateFrame.width = 2;
+    lateFrame.height = 2;
+    lateFrame.firstRow = 0;
+    lateFrame.rowCount = 2;
+    lateFrame.rgba = QByteArray(2 * 2 * 4, '\0');
+    CHECK(canvas != nullptr);
+    CHECK(QMetaObject::invokeMethod(
+        &window, "onFrameUpdate", Qt::DirectConnection,
+        Q_ARG(FrameUpdate, lateFrame)));
+    CHECK(canvas && !canvas->hasFrame());
 
     // Geometry save: close the shown window and check that the geometry is
     // written and restored. The layout itself is fixed.

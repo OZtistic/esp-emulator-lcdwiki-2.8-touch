@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QList>
+#include <QPainterPath>
 #include <QSet>
 #include <QTimer>
 #include <QWidget>
@@ -22,6 +23,7 @@ public:
     void setActive(const QString& name, bool active);
     bool isActive(const QString& name) const;
     bool isAnimating() const { return m_timer.isActive(); }
+    int frameIntervalMs() const { return m_timer.interval(); }
     int wireCount() const { return int(m_wires.size()); }
 
 protected:
@@ -39,8 +41,15 @@ private:
         qint64 started = 0;
         int ms = 0;
     };
+    struct WirePath {
+        const Wire* wire = nullptr;
+        QPainterPath path;
+        QRect bounds;
+    };
 
     void updateTimer();
+    QList<WirePath> visibleWirePaths() const;
+    QRect animatedBounds() const;
 
     QWidget* m_stage = nullptr;
     QWidget* m_board = nullptr;

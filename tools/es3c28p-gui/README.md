@@ -162,9 +162,13 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   stays active from emulator start while the battery part is attached until Stop,
   disconnect, Reset chip, Restart + ready, or EN low. After a reset or EN low
   it stays dim until the next Start, Attach, or EN high. It also pulses on touch down,
-  move, and up, on `SD:` UART lines, and on Reset chip or Restart + ready. The LED
+  move, and up, on `SD:` UART lines, and on Reset chip or Restart + ready.   The LED
   wire stays dim because the demo only reports LED output. The radio wire
   pulses on SoftAP and BLE emulator lines (the web page has no radio card).
+  While only held wires animate, the overlay runs at 20 fps (50 ms) and
+  repaints only the area of the moving wires. Short pulses use 60 fps (16 ms).
+  A late control reply after Stop, disconnect, Reset chip, Restart + ready,
+  or EN low does not change the Battery, LED, Speaker, or Display card state.
   The console panel is at the bottom. On startup the app restores only the
   saved window size and position. Invalid saved geometry falls back to the
   default size (1120 x 860). All part cards start collapsed as clear header rows
@@ -228,7 +232,7 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   battery input set:voltage=<volts>` 120 ms after the last change. The
   **load** slider is the system load, 0 to 400 mA (5 mA steps), and sends
   `part battery input set:load-ma=<mA>`. **Idle 40 mA** and **Wi-Fi TX
-  355 mA** set the load slider to those values. **Internal resistance** (0
+  355 mA** set the load slider to those values.   **Internal resistance** (0
   to 500 mΩ, default 150) sends `part battery input set:resistance-mohm=<mOhm>`.
   **Run sag test** applies load steps of 40, 160, and 355 mA on **Battery**
   power with the selected model. It waits for each `part battery state` reply
@@ -237,20 +241,36 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   Power setting and load. If no state reply arrives within 2 s, the test stops
   and restores the saved Power and load. A disconnect also stops the test and
   restores the controls; reconnect resends the selected settings.
+  **Save profile...** saves the current rest voltage and internal resistance
+  as a named profile in settings; the profile appears in the **Battery
+  model** selector and can be reused after a restart. **Delete profile**
+  removes the selected saved profile. Saved profiles are limited to 16 names
+  of up to 40 characters and cannot use a preset name or `Custom`. Start,
+  Attach, and reset keep saved profiles in settings, return the controls to
+  the default model, and keep profiles available in the selector.
   The app shows the terminal battery and ADC mV, the drop in mV, and the rest
-  voltage. Under load on battery power the voltage slider moves to the loaded
-  terminal voltage; it ignores auto-moves while you drag it, and returns to
-  the rest voltage when the load goes away or Power changes to **USB
-  powered**. Recent samples shows up to 6 changed readings with the time
-  (battery / ADC mV); the newest is on top. The controls are disabled until
-  the control channel connects. Start and Attach reset Power to **USB
-  powered**, Battery model to **1S Li-ion 3.7 V**, rest voltage to 3.70 V,
-  load to 0 mA, and resistance to 150 mΩ. When the control channel connects,
-  the app sends the selected Power setting, load, rest voltage, and internal
-  resistance to the battery part. **Reset chip**, **Restart + ready**, and
-  **EN high** resend the selected Power setting, load, rest voltage, and
-  internal resistance. Stop or a control disconnect clears the readback and
-  samples and disables the controls.
+  voltage. The status line and summary line show `Warning: low cell voltage`
+  at 3300 mV or lower, `Warning: high voltage drop` at 100 mV or higher drop,
+  `Fault: low cell voltage` at 3000 mV or lower, and `Fault: high voltage
+  drop` at 150 mV or higher drop. When both apply, both reasons are shown and
+  fault wins over warning. Under load on battery power the voltage slider
+  moves to the loaded terminal voltage; it ignores auto-moves while you drag
+  it, and returns to the rest voltage when the load goes away or Power
+  changes to **USB powered**. Recent samples shows up to 6 changed readings
+  with the time (battery / ADC mV); the newest is on top. **Save CSV...**
+  saves all samples from the current run as a CSV file with the columns
+  `time,battery_mv,adc_mv,load_ma,model`. Time is local time with
+  milliseconds, load is the reported cell load (0 mA on USB power), and
+  model is the selected preset, saved profile name, or `Custom`. The controls
+  are disabled until the control channel connects. Start and Attach reset
+  Power to **USB powered**, Battery model to **1S Li-ion 3.7 V**, rest
+  voltage to 3.70 V, load to 0 mA, and resistance to 150 mΩ. When the control
+  channel connects, the app sends the selected Power setting, load, rest
+  voltage, and internal resistance to the battery part. **Reset chip**,
+  **Restart + ready**, and **EN high** resend the selected Power setting,
+  load, rest voltage, and internal resistance. Stop or a control disconnect
+  clears the readback, sample log, and health status and disables the
+  controls.
 - **Speaker card**: shows the ES8311 codec state from `part codec state`,
   which it polls every 500 ms. It shows `State: playing` or `State: silent`,
   the level in dBFS, the volume in dB, mute and amplifier state, the play and
