@@ -593,11 +593,13 @@ function waitForReady() {
   }, 15000);
 }
 
-$("tap-center").onclick = () => {
-  $("touch-readout").textContent = "120,160";
-  send("touch", "down:120,160");
+function tapPoint(x, y) {
+  $("touch-readout").textContent = `${x},${y}`;
+  send("touch", `down:${x},${y}`);
   setTimeout(() => send("touch", "up"), 80);
-};
+}
+
+$("tap-center").onclick = () => tapPoint(120, 160);
 $("battery-36").onclick = () => {
   batteryRest.value = "3600";
   $("rest-val").textContent = restText(3600);
@@ -749,6 +751,29 @@ $("start").onclick = async () => {
     canvas.addEventListener("pointerleave", () => {
       if (!down) $("touch-readout").textContent = "-";
     });
+
+    const KEY_STEP = 8;
+    const keyPoint = { x: 120, y: 160 };
+    const showKeyPoint = () => {
+      $("touch-readout").textContent = `${keyPoint.x},${keyPoint.y}`;
+    };
+    canvas.addEventListener("focus", showKeyPoint);
+    canvas.addEventListener("keydown", (ev) => {
+      const moves = landscape
+        ? { ArrowLeft: [0, -KEY_STEP], ArrowRight: [0, KEY_STEP], ArrowUp: [KEY_STEP, 0], ArrowDown: [-KEY_STEP, 0] }
+        : { ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP] };
+      if (moves[ev.key]) {
+        ev.preventDefault();
+        keyPoint.x = Math.max(0, Math.min(W - 1, keyPoint.x + moves[ev.key][0]));
+        keyPoint.y = Math.max(0, Math.min(H - 1, keyPoint.y + moves[ev.key][1]));
+        showKeyPoint();
+      } else if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        showKeyPoint();
+        tapPoint(keyPoint.x, keyPoint.y);
+      }
+    });
+
     const lift = () => { if (down) { down = false; send("touch", "up"); } };
     canvas.addEventListener("pointerup", lift);
     canvas.addEventListener("pointercancel", lift);

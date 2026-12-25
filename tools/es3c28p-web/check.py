@@ -581,11 +581,37 @@ def run_checks(cdp, card_path):
     def touch_center():
         before = js_log(cdp)["count"]
         click("tap-center")
-        wait_for(cdp, f"""[...document.querySelectorAll("#log > div")].slice({before})
-          .map((x) => x.textContent).includes("TOUCH: x=120 y=160")""", "center touch", 3)
-        fresh = js_log(cdp)["lines"][before:]
-        require("TOUCH: released" in fresh, f"no release line: {fresh}")
+        wait_for(cdp, f"""(() => {{
+          const fresh = [...document.querySelectorAll("#log > div")].slice({before}).map((x) => x.textContent);
+          return fresh.includes("TOUCH: x=120 y=160") && fresh.includes("TOUCH: released");
+        }})()""", "center touch", 3)
         require(js_log(cdp)["touch"] == "120,160", f"touch point pill is {js_log(cdp)['touch']}")
+
+    def keyboard_touch():
+        require(evaluate(cdp, "document.getElementById('screen').tabIndex === 0"),
+                "touch canvas is not focusable")
+        require(evaluate(cdp, "document.getElementById('screen').focus(); document.activeElement.id === 'screen'"),
+                "touch canvas did not take focus")
+        require(js_state(cdp)["touch"] == "120,160", f"keyboard focus point is {js_state(cdp)['touch']}")
+        evaluate(cdp, """(() => {
+          const c = document.getElementById("screen");
+          const key = (name) => c.dispatchEvent(new KeyboardEvent("keydown", {key: name, bubbles: true, cancelable: true}));
+          key("ArrowRight");
+          key("ArrowDown");
+        })()""")
+        require(js_state(cdp)["touch"] == "128,168", f"arrow keys gave {js_state(cdp)['touch']}")
+        before = js_log(cdp)["count"]
+        evaluate(cdp, "document.getElementById('screen').dispatchEvent(new KeyboardEvent('keydown', {key: ' ', bubbles: true, cancelable: true}))")
+        wait_for(cdp, f"""(() => {{
+          const fresh = [...document.querySelectorAll("#log > div")].slice({before}).map((x) => x.textContent);
+          return fresh.includes("TOUCH: x=128 y=168") && fresh.includes("TOUCH: released");
+        }})()""", "keyboard tap", 3)
+        click("rotate")
+        wait_state(lambda s: s["landscape"] and s["rect"] == [320, 240], "keyboard landscape")
+        evaluate(cdp, "document.getElementById('screen').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowUp', bubbles: true, cancelable: true}))")
+        require(js_state(cdp)["touch"] == "136,168", f"landscape arrow gave {js_state(cdp)['touch']}")
+        click("rotate")
+        wait_state(lambda s: not s["landscape"] and s["rect"] == [240, 320], "keyboard portrait")
 
     def battery_preset():
         click("battery-wifi")
@@ -733,6 +759,7 @@ def run_checks(cdp, card_path):
     check("landscape rotation, zoom, and top-left tap", landscape_zoom)
     check("narrow window scrolls 2x and landscape views", narrow_scroll)
     check("Tap center sends touch", touch_center)
+    check("Keyboard focus and arrow keys place touch", keyboard_touch)
     check("Battery Wi-Fi TX preset updates readback", battery_preset)
     check("Console pause, wrap, and clear", console_controls)
     check("Save screen PNG keeps panel size", save_png)

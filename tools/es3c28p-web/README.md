@@ -23,7 +23,9 @@ parts:
   **Restart + ready** restarts the chip and waits for the firmware
   `STAGE: ready` line, with a 15 s timeout.
 - Stage: the board in the middle, with the 240 x 320 LCD in a white body.
-  Click or drag on the LCD to touch. Under the LCD are the panel pill, the
+  Click or drag on the LCD to touch. Focus the LCD and use the arrow keys to
+  move the touch point by 8 px, then Enter or Space to tap. Under the LCD
+  are the panel pill, the
   **Fit**, **1x**, and **2x** zoom buttons, and a **Rotate to landscape**
   button. **1x** shows 240 x 320, **2x** shows 480 x 640, and **Fit** scales
   the screen to stay inside the window; the sizes swap in landscape.
@@ -121,8 +123,8 @@ controls, and prints `PASS` or `FAIL` for each check. It starts `serve.py`
 and makes a temporary 4 MiB test card image by itself. It checks the page
 load and default zoom, Start and the LCD, the stage and touch point
 readouts, zoom 1x/2x/Fit and window resize, narrow-window horizontal
-scrolling, landscape rotation and touch,
-Tap center, the Battery Wi-Fi preset, Console pause/wrap/clear, Save screen
+scrolling, landscape rotation and touch, Tap center, keyboard focus and
+arrow-key touch placement, the Battery Wi-Fi preset, Console pause/wrap/clear, Save screen
 PNG sizes, Create test card mount and save, card pick with Save off until
 Reset chip, bad image rejection, a second Reset chip, and Restart + ready
 with the card mounted.
@@ -208,6 +210,11 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
     stays `running`, the card stays mounted, and no timeout line appears.
     Without a ready line within 15 s, the log shows
     `restart + ready: timed out waiting for STAGE: ready`.
+18. Keyboard: press Tab until the LCD has a focus outline. The panel pill
+    shows `120,160`. Press the right and down arrow keys: the pill shows
+    `128,168`, and the arrow keys stop at the panel bounds. Press Space or
+    Enter: the log shows `TOUCH: x=128 y=168` and `TOUCH: released`. After
+    **Rotate to landscape**, the arrow keys follow the shown orientation.
 
 Without a picked or created card image, the firmware prints `SD: no card
 (...)` and continues. The page makes a sample card on demand and does not
@@ -220,9 +227,10 @@ swatch, Listen-only audio with microphone status (enabled and muted), the
 SD card picker, Create test card, clear mounted/selected card state, and Save
 card image, Save screen PNG, log colour, wrap, pause, clear and save, Tap
 center, Battery 3.6 V, Reset chip,
-Restart + ready, top bar stage and panel readouts, and zoom controls (Fit,
-1x, 2x, with sideways scrolling on narrow windows). Microphone input or a
-test tone, and a Wi-Fi relay are not in this version.
+Restart + ready, top bar stage and panel readouts, zoom controls (Fit, 1x,
+2x, with sideways scrolling on narrow windows), and keyboard touch with
+arrow-key placement and Enter/Space tap. Microphone input or a test tone,
+and a Wi-Fi relay are not in this version.
 
 ## Files
 
