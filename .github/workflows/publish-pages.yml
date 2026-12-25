@@ -12,6 +12,10 @@
 # Source of truth is the mirror itself (.github/ is not synced from the
 # esp-emulator source repo). Re-run by hand with a version to redeploy an
 # older release or to publish the first page before the next release.
+#
+# This fork publishes its own ES3C28P page with es3c28p-pages.yml. The job
+# runs only in the upstream espressif/esp-emulator repo, so an emulator
+# release here cannot replace that site.
 name: Publish browser build to Pages
 
 on:
@@ -36,7 +40,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: ${{ github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease) }}
+    if: ${{ github.repository == 'espressif/esp-emulator' && (github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease)) }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
