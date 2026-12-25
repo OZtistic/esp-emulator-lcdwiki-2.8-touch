@@ -12,7 +12,6 @@
 #include <QFont>
 #include <QHostAddress>
 #include <QLabel>
-#include <QMainWindow>
 #include <QMenu>
 #include <QMetaType>
 #include <QMouseEvent>
@@ -23,7 +22,6 @@
 #include <QSize>
 #include <QSlider>
 #include <QSpinBox>
-#include <QStatusBar>
 #include <QString>
 #include <QTextBlock>
 #include <QTextCharFormat>
@@ -32,7 +30,6 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QToolBar>
 #include <QToolButton>
 
 #include <cstdio>
@@ -40,8 +37,8 @@
 #include "DisplayCanvas.hpp"
 #include "EmuProcess.hpp"
 #include "FrameStore.hpp"
-#include "LayoutPreset.hpp"
 #include "MainWindow.hpp"
+#include "WireOverlay.hpp"
 
 namespace {
 
@@ -309,31 +306,57 @@ int main(int argc, char** argv) {
     QLabel* connectionLabel = window.findChild<QLabel*>(QStringLiteral("ConnectionLabel"));
     QLabel* stageLabel = window.findChild<QLabel*>(QStringLiteral("StageLabel"));
     QLabel* frameLabel = window.findChild<QLabel*>(QStringLiteral("FrameLabel"));
-    QDockWidget* radioDock = window.findChild<QDockWidget*>(QStringLiteral("RadioDock"));
-    QDockWidget* audioDock = window.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
+    QWidget* radioCard = window.findChild<QWidget*>(QStringLiteral("RadioDock"));
+    QWidget* audioCard = window.findChild<QWidget*>(QStringLiteral("AudioDock"));
+    QWidget* batteryCard = window.findChild<QWidget*>(QStringLiteral("BatteryDock"));
+    QWidget* sdCard = window.findChild<QWidget*>(QStringLiteral("SdCardDock"));
+    QWidget* ledCard = window.findChild<QWidget*>(QStringLiteral("LedDock"));
+    QWidget* displayCard = window.findChild<QWidget*>(QStringLiteral("DisplayCard"));
+    QWidget* touchCard = window.findChild<QWidget*>(QStringLiteral("TouchCard"));
+    QWidget* boardBody = window.findChild<QWidget*>(QStringLiteral("BoardBody"));
+    QWidget* topBar = window.findChild<QWidget*>(QStringLiteral("TopBar"));
+    QWidget* consolePanel = window.findChild<QWidget*>(QStringLiteral("ConsolePanel"));
+    QLabel* touchLabel = window.findChild<QLabel*>(QStringLiteral("TouchLabel"));
+    QLabel* touchLatencyLabel =
+        window.findChild<QLabel*>(QStringLiteral("TouchLatencyLabel"));
+    QLabel* pingLabel = window.findChild<QLabel*>(QStringLiteral("PingLabel"));
+    QLabel* lastLineLabel = window.findChild<QLabel*>(QStringLiteral("LastLineLabel"));
     CHECK(startAction != nullptr);
     CHECK(stopAction != nullptr);
     CHECK(connectionLabel != nullptr);
     CHECK(stageLabel != nullptr);
     CHECK(frameLabel != nullptr);
-    CHECK(radioDock != nullptr);
-    CHECK(audioDock != nullptr);
+    CHECK(touchLabel != nullptr);
+    CHECK(touchLatencyLabel != nullptr);
+    CHECK(pingLabel != nullptr);
+    CHECK(lastLineLabel != nullptr);
+    CHECK(radioCard != nullptr);
+    CHECK(audioCard != nullptr);
+    CHECK(batteryCard != nullptr);
+    CHECK(sdCard != nullptr);
+    CHECK(ledCard != nullptr);
+    CHECK(displayCard != nullptr);
+    CHECK(touchCard != nullptr);
+    CHECK(boardBody != nullptr);
+    CHECK(topBar != nullptr);
+    CHECK(consolePanel != nullptr);
     if (!startAction || !stopAction || !connectionLabel || !stageLabel || !frameLabel ||
-        !radioDock || !audioDock) {
+        !touchLabel || !touchLatencyLabel || !pingLabel || !lastLineLabel || !radioCard ||
+        !audioCard || !batteryCard || !sdCard || !ledCard || !displayCard || !touchCard ||
+        !boardBody || !topBar || !consolePanel) {
         return 1;
     }
-    const auto dockHasText = [](QDockWidget* dock, const QString& text) {
-        if (!dock) {
+    const auto widgetHasText = [](QWidget* widget, const QString& text) {
+        if (!widget) {
             return false;
         }
-        for (QLabel* label : dock->findChildren<QLabel*>()) {
+        for (QLabel* label : widget->findChildren<QLabel*>()) {
             if (label->text() == text) {
                 return true;
             }
         }
         return false;
     };
-    QAction* focusAction = window.findChild<QAction*>(QStringLiteral("FocusAction"));
     QAction* onTopAction = window.findChild<QAction*>(QStringLiteral("AlwaysOnTopAction"));
     QAction* macroResetAction =
         window.findChild<QAction*>(QStringLiteral("MacroResetReadyAction"));
@@ -341,34 +364,77 @@ int main(int argc, char** argv) {
         window.findChild<QAction*>(QStringLiteral("MacroTapCenterAction"));
     QAction* macroBatteryAction =
         window.findChild<QAction*>(QStringLiteral("MacroBatteryAction"));
-    QComboBox* layoutBox = window.findChild<QComboBox*>(QStringLiteral("LayoutPresetBox"));
-    QPlainTextEdit* logEdit = window.findChild<QPlainTextEdit*>();
+    QAction* setupAction = window.findChild<QAction*>(QStringLiteral("SetupAction"));
+    QAction* attachAction = window.findChild<QAction*>(QStringLiteral("AttachAction"));
+    QAction* enLowAction = window.findChild<QAction*>(QStringLiteral("EnLowAction"));
+    QAction* enHighAction = window.findChild<QAction*>(QStringLiteral("EnHighAction"));
+    QPlainTextEdit* logEdit = window.findChild<QPlainTextEdit*>(QStringLiteral("UartLog"));
     QPushButton* saveLogButton = window.findChild<QPushButton*>(QStringLiteral("SaveLogButton"));
-    QDockWidget* uartLogDock =
-        window.findChild<QDockWidget*>(QStringLiteral("UartLogDock"));
-    QDockWidget* batteryDock = window.findChild<QDockWidget*>(QStringLiteral("BatteryDock"));
-    QDockWidget* sdDock = window.findChild<QDockWidget*>(QStringLiteral("SdCardDock"));
-    QDockWidget* ledDock = window.findChild<QDockWidget*>(QStringLiteral("LedDock"));
+    QPushButton* clearLogButton = window.findChild<QPushButton*>(QStringLiteral("ClearLogButton"));
+    QPushButton* pauseLogButton = window.findChild<QPushButton*>(QStringLiteral("PauseLogButton"));
+    QPushButton* wrapLogButton = window.findChild<QPushButton*>(QStringLiteral("WrapLogButton"));
     QPushButton* landscapeButton =
         window.findChild<QPushButton*>(QStringLiteral("LandscapeButton"));
-    CHECK(focusAction != nullptr);
+    QPushButton* zoomFitButton = window.findChild<QPushButton*>(QStringLiteral("ZoomFitButton"));
+    QPushButton* zoomOneButton = window.findChild<QPushButton*>(QStringLiteral("ZoomOneButton"));
+    QPushButton* zoomTwoButton = window.findChild<QPushButton*>(QStringLiteral("ZoomTwoButton"));
+    QToolButton* startButton = window.findChild<QToolButton*>(QStringLiteral("StartButton"));
+    QToolButton* stopButton = window.findChild<QToolButton*>(QStringLiteral("StopButton"));
+    QToolButton* resetChipButton =
+        window.findChild<QToolButton*>(QStringLiteral("ResetChipButton"));
+    QToolButton* restartReadyButton =
+        window.findChild<QToolButton*>(QStringLiteral("RestartReadyButton"));
+    QToolButton* emulatorMenuButton =
+        window.findChild<QToolButton*>(QStringLiteral("EmulatorMenuButton"));
+    QMenu* emulatorMenu = window.findChild<QMenu*>(QStringLiteral("EmulatorMenu"));
+    WireOverlay* wires = window.findChild<WireOverlay*>(QStringLiteral("WireOverlay"));
     CHECK(onTopAction != nullptr);
     CHECK(macroResetAction != nullptr);
     CHECK(macroTapAction != nullptr);
     CHECK(macroBatteryAction != nullptr);
-    CHECK(layoutBox != nullptr);
+    CHECK(setupAction != nullptr);
+    CHECK(attachAction != nullptr);
+    CHECK(enLowAction != nullptr);
+    CHECK(enHighAction != nullptr);
     CHECK(logEdit != nullptr);
     CHECK(saveLogButton != nullptr);
-    CHECK(uartLogDock != nullptr);
-    CHECK(batteryDock != nullptr);
-    CHECK(sdDock != nullptr);
-    CHECK(ledDock != nullptr);
+    CHECK(clearLogButton != nullptr);
+    CHECK(pauseLogButton != nullptr);
+    CHECK(wrapLogButton != nullptr);
     CHECK(landscapeButton != nullptr);
-    if (!focusAction || !onTopAction || !macroResetAction || !macroTapAction ||
-        !macroBatteryAction || !layoutBox || !logEdit || !saveLogButton || !uartLogDock ||
-        !batteryDock || !sdDock || !ledDock || !landscapeButton) {
+    CHECK(zoomFitButton != nullptr);
+    CHECK(zoomOneButton != nullptr);
+    CHECK(zoomTwoButton != nullptr);
+    CHECK(startButton != nullptr);
+    CHECK(stopButton != nullptr);
+    CHECK(resetChipButton != nullptr);
+    CHECK(restartReadyButton != nullptr);
+    CHECK(emulatorMenuButton != nullptr);
+    CHECK(emulatorMenu != nullptr);
+    CHECK(wires != nullptr);
+    if (!onTopAction || !macroResetAction || !macroTapAction || !macroBatteryAction ||
+        !setupAction || !attachAction || !enLowAction || !enHighAction || !logEdit ||
+        !saveLogButton || !clearLogButton || !pauseLogButton || !wrapLogButton ||
+        !landscapeButton || !zoomFitButton || !zoomOneButton || !zoomTwoButton ||
+        !startButton || !stopButton || !resetChipButton || !restartReadyButton ||
+        !emulatorMenuButton || !emulatorMenu || !wires) {
         return 1;
     }
+    CHECK(window.findChildren<QDockWidget*>().isEmpty());
+    CHECK(wires->wireCount() == 7);
+    CHECK(startButton->defaultAction() == startAction);
+    CHECK(stopButton->defaultAction() == stopAction);
+    CHECK(resetChipButton->defaultAction() ==
+          window.findChild<QAction*>(QStringLiteral("ResetChipAction")));
+    CHECK(restartReadyButton->defaultAction() == macroResetAction);
+    CHECK(zoomFitButton->isCheckable() && zoomFitButton->isChecked());
+    CHECK(zoomOneButton->isCheckable() && !zoomOneButton->isChecked());
+    CHECK(zoomTwoButton->isCheckable() && !zoomTwoButton->isChecked());
+    CHECK(wrapLogButton->isCheckable() && wrapLogButton->isChecked());
+    CHECK(pauseLogButton->isCheckable() && !pauseLogButton->isChecked());
+    CHECK(macroResetAction->text() == QStringLiteral("Restart + ready"));
+    CHECK(window.findChild<QComboBox*>(QStringLiteral("LayoutPresetBox")) == nullptr);
+    CHECK(window.findChild<QAction*>(QStringLiteral("FocusAction")) == nullptr);
     CHECK(landscapeButton->isCheckable() && !landscapeButton->isChecked());
     CHECK(landscapeButton->text() == QStringLiteral("Rotate to landscape"));
     CHECK(!landscapeButton->toolTip().isEmpty());
@@ -381,6 +447,26 @@ int main(int argc, char** argv) {
         landscapeButton->click();
         CHECK(!canvas->landscape() && !landscapeButton->isChecked());
         CHECK(landscapeButton->text() == QStringLiteral("Rotate to landscape"));
+        zoomOneButton->click();
+        CHECK(canvas->zoom() == DisplayCanvas::Zoom::One && zoomOneButton->isChecked() &&
+              !zoomFitButton->isChecked());
+        zoomTwoButton->click();
+        CHECK(canvas->zoom() == DisplayCanvas::Zoom::Two && zoomTwoButton->isChecked());
+        zoomFitButton->click();
+        CHECK(canvas->zoom() == DisplayCanvas::Zoom::Fit && zoomFitButton->isChecked());
+    }
+
+    // The Emulator menu holds Setup, Attach, and Always on top.
+    CHECK(emulatorMenuButton->menu() == emulatorMenu);
+    CHECK(!emulatorMenuButton->toolTip().isEmpty());
+    CHECK(emulatorMenu->actions().contains(setupAction));
+    CHECK(emulatorMenu->actions().contains(attachAction));
+    CHECK(emulatorMenu->actions().contains(onTopAction));
+    for (QAction* action : emulatorMenu->actions()) {
+        if (action->isSeparator()) {
+            continue;
+        }
+        CHECK(!action->toolTip().isEmpty());
     }
 
     // The Test tools menu holds the pin and quick test actions.
@@ -395,21 +481,13 @@ int main(int argc, char** argv) {
     }
     if (testToolsMenu) {
         const QList<QAction*> menuActions = testToolsMenu->actions();
-        CHECK(menuActions.contains(macroResetAction));
+        CHECK(menuActions.contains(enLowAction));
+        CHECK(menuActions.contains(enHighAction));
         CHECK(menuActions.contains(macroTapAction));
         CHECK(menuActions.contains(macroBatteryAction));
+        CHECK(!menuActions.contains(macroResetAction));
         for (QAction* action : menuActions) {
             if (action->isSeparator()) {
-                continue;
-            }
-            CHECK(!action->toolTip().isEmpty());
-        }
-    }
-    QToolBar* mainToolBar = window.findChild<QToolBar*>(QStringLiteral("MainToolBar"));
-    CHECK(mainToolBar != nullptr);
-    if (mainToolBar) {
-        for (QAction* action : mainToolBar->actions()) {
-            if (action->isSeparator() || action->text().isEmpty()) {
                 continue;
             }
             CHECK(!action->toolTip().isEmpty());
@@ -423,23 +501,39 @@ int main(int argc, char** argv) {
         }
     }
     CHECK(!logEdit->toolTip().isEmpty());
-    if (window.statusBar()) {
-        for (QLabel* label : window.statusBar()->findChildren<QLabel*>()) {
+    for (QLabel* label : window.findChildren<QLabel*>()) {
+        if (label->property("pill").toBool()) {
             CHECK(!label->toolTip().isEmpty());
         }
     }
-    CHECK(layoutBox->currentData().toInt() == int(LayoutPreset::Demo));
-    CHECK(!uartLogDock->isHidden() && !batteryDock->isHidden());
-    CHECK(radioDock->isHidden() && audioDock->isHidden() && sdDock->isHidden() &&
-          ledDock->isHidden());
-    CHECK(dockHasText(audioDock, QStringLiteral("Press Start to see the sound values.")));
-    CHECK(dockHasText(batteryDock,
-                      QStringLiteral("Press Start to see the battery values and set the load.")));
-    CHECK(dockHasText(sdDock, QStringLiteral("Press Start to see the SD card.")));
-    CHECK(dockHasText(ledDock,
-                      QStringLiteral("Press Start to see the LED color and frame count.")));
-    CHECK(dockHasText(radioDock,
-                      QStringLiteral("Press Start to see Wi-Fi and Bluetooth state.")));
+
+    // Fixed web-like layout: all cards are always shown, with titles and subtitles.
+    CHECK(!audioCard->isHidden() && !ledCard->isHidden() && !batteryCard->isHidden() &&
+          !radioCard->isHidden() && !sdCard->isHidden() && !displayCard->isHidden() &&
+          !touchCard->isHidden() && !boardBody->isHidden() && !consolePanel->isHidden());
+    CHECK(widgetHasText(audioCard, QStringLiteral("Speaker")));
+    CHECK(widgetHasText(audioCard, QStringLiteral("ES8311 · I2S · 0x18")));
+    CHECK(widgetHasText(ledCard, QStringLiteral("LED")));
+    CHECK(widgetHasText(ledCard, QStringLiteral("WS2812 · GPIO 42")));
+    CHECK(widgetHasText(batteryCard, QStringLiteral("Battery")));
+    CHECK(widgetHasText(batteryCard, QStringLiteral("ADC · GPIO 9")));
+    CHECK(widgetHasText(radioCard, QStringLiteral("Wi-Fi / Bluetooth")));
+    CHECK(widgetHasText(radioCard, QStringLiteral("ESP32-S3 radio")));
+    CHECK(widgetHasText(sdCard, QStringLiteral("Storage")));
+    CHECK(widgetHasText(sdCard, QStringLiteral("SD card · slot 1")));
+    CHECK(widgetHasText(displayCard, QStringLiteral("Display")));
+    CHECK(widgetHasText(displayCard, QStringLiteral("ILI9341 · SPI")));
+    CHECK(widgetHasText(touchCard, QStringLiteral("Touch")));
+    CHECK(widgetHasText(touchCard, QStringLiteral("FT6336G · I2C")));
+    const QString emptyText = QStringLiteral("Press Start to run the demo.");
+    CHECK(widgetHasText(audioCard, emptyText));
+    CHECK(widgetHasText(batteryCard, emptyText));
+    CHECK(widgetHasText(sdCard, emptyText));
+    CHECK(widgetHasText(ledCard, emptyText));
+    CHECK(widgetHasText(radioCard, emptyText));
+    CHECK(widgetHasText(displayCard, emptyText));
+    CHECK(widgetHasText(touchCard, emptyText));
+    CHECK(lastLineLabel->text().isEmpty());
 
     CHECK(startAction->isEnabled());
     CHECK(!stopAction->isEnabled());
@@ -448,7 +542,7 @@ int main(int argc, char** argv) {
     CHECK(!macroBatteryAction->isEnabled());
     CHECK(connectionLabel->text() == QStringLiteral("Stopped"));
 
-    // Start: fake process launches, control and UART connect, and the dock poll
+    // Start: fake process launches, control and UART connect, and the card poll
     // commands reach the fake control server.
     startAction->trigger();
     CHECK(fakeProcess->startCount == 1);
@@ -467,43 +561,35 @@ int main(int argc, char** argv) {
                startControl.hasCommand(QStringLiteral("part codec state")) &&
                startControl.hasCommand(QStringLiteral("ping")) &&
                stageLabel->text() == QStringLiteral("Stage: ready") &&
-               dockHasText(radioDock, QStringLiteral("Wi-Fi: SoftAP")) &&
-               dockHasText(radioDock, QStringLiteral("SSID: myssid")) &&
-               dockHasText(radioDock, 
+               widgetHasText(radioCard, QStringLiteral("Wi-Fi: SoftAP")) &&
+               widgetHasText(radioCard, QStringLiteral("SSID: myssid")) &&
+               widgetHasText(radioCard, 
                    QStringLiteral("Security: WPA2/WPA3 transition enabled (PWE Both)")) &&
-               dockHasText(radioDock, QStringLiteral("BLE backend: Built-in virtual controller")) &&
-               dockHasText(radioDock, QStringLiteral("BLE state: ELF passed")) &&
-               dockHasText(audioDock, QStringLiteral("Live audio: Starting")) &&
+               widgetHasText(radioCard, QStringLiteral("BLE backend: Built-in virtual controller")) &&
+               widgetHasText(radioCard, QStringLiteral("BLE state: ELF passed")) &&
+               widgetHasText(audioCard, QStringLiteral("Live audio: Starting")) &&
                connectionLabel->text() == QStringLiteral("Connected (WSL)");
     }));
     CHECK(!startAction->isEnabled());
     CHECK(stopAction->isEnabled());
 
-    // M3 polish: focus mode, layout presets, always-on-top, and macros.
+    // Always-on-top and macros stay usable in the fixed layout.
     CHECK(macroResetAction->isEnabled());
     CHECK(macroTapAction->isEnabled());
     CHECK(macroBatteryAction->isEnabled());
-    focusAction->setChecked(true);
-    CHECK(radioDock->isHidden() && audioDock->isHidden() && uartLogDock->isHidden() &&
-          batteryDock->isHidden() && sdDock->isHidden() && ledDock->isHidden());
-    focusAction->setChecked(false);
-    CHECK(!uartLogDock->isHidden() && !batteryDock->isHidden());
-    CHECK(radioDock->isHidden() && audioDock->isHidden() && sdDock->isHidden() &&
-          ledDock->isHidden());
-
-    layoutBox->setCurrentIndex(layoutBox->findData(int(LayoutPreset::DeviceOnly)));
-    CHECK(radioDock->isHidden() && audioDock->isHidden() && uartLogDock->isHidden() &&
-          batteryDock->isHidden() && sdDock->isHidden() && ledDock->isHidden());
-    layoutBox->setCurrentIndex(layoutBox->findData(int(LayoutPreset::Demo)));
-    CHECK(!uartLogDock->isHidden() && !batteryDock->isHidden());
-    CHECK(radioDock->isHidden() && audioDock->isHidden() && sdDock->isHidden() &&
-          ledDock->isHidden());
-    layoutBox->setCurrentIndex(layoutBox->findData(int(LayoutPreset::All)));
-    CHECK(!radioDock->isHidden() && !audioDock->isHidden() && !uartLogDock->isHidden() &&
-          !batteryDock->isHidden() && !sdDock->isHidden() && !ledDock->isHidden());
 
     window.show();
     CHECK(window.isVisible());
+    CHECK(window.findChildren<QDockWidget*>().isEmpty());
+    CHECK(topBar->mapTo(&window, QPoint(0, 0)).y() == 0);
+    const QPoint audioPos = audioCard->mapTo(&window, QPoint(0, 0));
+    const QPoint boardPos = boardBody->mapTo(&window, QPoint(0, 0));
+    const QPoint displayPos = displayCard->mapTo(&window, QPoint(0, 0));
+    const QPoint consolePos = consolePanel->mapTo(&window, QPoint(0, 0));
+    CHECK(audioPos.x() + audioCard->width() <= boardPos.x());
+    CHECK(displayPos.x() >= boardPos.x() + boardBody->width());
+    CHECK(consolePos.y() >= boardPos.y() + boardBody->height());
+    CHECK(audioPos.y() >= topBar->height());
     onTopAction->setChecked(true);
     CHECK(window.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
     CHECK(window.isVisible());
@@ -527,24 +613,24 @@ int main(int argc, char** argv) {
             QStringLiteral("part battery input set:voltage=3.60"));
     }));
 
-    // Battery dock: load readback, auto-moved voltage slider, load controls.
+    // Battery card: load readback, auto-moved voltage slider, load controls.
     QSlider* batterySlider =
-        batteryDock->findChild<QSlider*>(QStringLiteral("BatteryVoltageSlider"));
+        batteryCard->findChild<QSlider*>(QStringLiteral("BatteryVoltageSlider"));
     QSpinBox* resistanceBox =
-        batteryDock->findChild<QSpinBox*>(QStringLiteral("BatteryResistanceBox"));
+        batteryCard->findChild<QSpinBox*>(QStringLiteral("BatteryResistanceBox"));
     QPushButton* idleButton =
-        batteryDock->findChild<QPushButton*>(QStringLiteral("BatteryIdleButton"));
+        batteryCard->findChild<QPushButton*>(QStringLiteral("BatteryIdleButton"));
     QPushButton* wifiButton =
-        batteryDock->findChild<QPushButton*>(QStringLiteral("BatteryWifiTxButton"));
+        batteryCard->findChild<QPushButton*>(QStringLiteral("BatteryWifiTxButton"));
     CHECK(batterySlider != nullptr);
     CHECK(resistanceBox != nullptr);
     CHECK(idleButton != nullptr);
     CHECK(wifiButton != nullptr);
     CHECK(waitUntil([&] {
-        return dockHasText(batteryDock, QStringLiteral("Battery: 3647 mV")) &&
-               dockHasText(batteryDock, QStringLiteral("ADC: 1824 mV")) &&
-               dockHasText(batteryDock, QStringLiteral("Drop: 53 mV")) &&
-               dockHasText(batteryDock, QStringLiteral("Rest: 3.70 V (3700 mV)")) &&
+        return widgetHasText(batteryCard, QStringLiteral("Battery: 3647 mV")) &&
+               widgetHasText(batteryCard, QStringLiteral("ADC: 1824 mV")) &&
+               widgetHasText(batteryCard, QStringLiteral("Drop: 53 mV")) &&
+               widgetHasText(batteryCard, QStringLiteral("Rest: 3.70 V (3700 mV)")) &&
                batterySlider && batterySlider->value() == 3647;
     }));
     if (wifiButton) {
@@ -585,19 +671,20 @@ int main(int argc, char** argv) {
         }
         return false;
     };
-    CHECK(checkLogBlock(QStringLiteral("STAGE: ready"), QColor(QStringLiteral("#2e7d32")),
+    CHECK(checkLogBlock(QStringLiteral("STAGE: ready"), QColor(QStringLiteral("#4fd18b")),
                         true));
-    CHECK(checkLogBlock(QStringLiteral("STAGE: boot"), QColor(QStringLiteral("#2e7d32")),
+    CHECK(checkLogBlock(QStringLiteral("STAGE: boot"), QColor(QStringLiteral("#4fd18b")),
                         false));
     CHECK(QMetaObject::invokeMethod(
         &window, "onUartLine", Qt::DirectConnection,
         Q_ARG(QString, QStringLiteral("BATTERY: adc_mv=1850 battery_mv=3700"))));
     CHECK(checkLogBlock(QStringLiteral("BATTERY: adc_mv=1850 battery_mv=3700"),
-                        QColor(QStringLiteral("#b25e00")), false));
+                        QColor(QStringLiteral("#ff9d5c")), false));
     CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
                                     Q_ARG(QString, QStringLiteral("E (12) test error"))));
     CHECK(checkLogBlock(QStringLiteral("E (12) test error"),
-                        QColor(QStringLiteral("#c62828")), true));
+                        QColor(QStringLiteral("#ff8080")), true));
+    CHECK(lastLineLabel->text().contains(QStringLiteral("E (12) test error")));
 
     // UART log wraps on screen only; the stored line stays one line.
     CHECK(logEdit->lineWrapMode() == QPlainTextEdit::WidgetWidth);
@@ -612,7 +699,7 @@ int main(int argc, char** argv) {
                        "[INFO  periph::radio::ble_hci] BLE: 8 functions intercepted "
                        "(ESP32/C3/S3 controller, VHCI)"))));
     CHECK(waitUntil([&] {
-        return dockHasText(radioDock, QStringLiteral("BLE state: 8 functions intercepted"));
+        return widgetHasText(radioCard, QStringLiteral("BLE state: 8 functions intercepted"));
     }));
     CHECK(QMetaObject::invokeMethod(&window, "onFrameTiming", Qt::DirectConnection,
                                     Q_ARG(double, 5.0), Q_ARG(double, 1.0),
@@ -627,12 +714,12 @@ int main(int argc, char** argv) {
                connectionLabel->text() == QStringLiteral("Stopped") &&
                stageLabel->text() == QStringLiteral("Stage: -") &&
                frameLabel->text() == QStringLiteral("Frame: -") &&
-               dockHasText(radioDock, QStringLiteral("Wi-Fi: -")) &&
-               dockHasText(radioDock, QStringLiteral("SSID: -")) &&
-               dockHasText(radioDock, QStringLiteral("Security: -")) &&
-               dockHasText(radioDock, QStringLiteral("BLE backend: -")) &&
-               dockHasText(radioDock, QStringLiteral("BLE state: -")) &&
-               dockHasText(audioDock, QStringLiteral("Live audio: -")) &&
+               widgetHasText(radioCard, QStringLiteral("Wi-Fi: -")) &&
+               widgetHasText(radioCard, QStringLiteral("SSID: -")) &&
+               widgetHasText(radioCard, QStringLiteral("Security: -")) &&
+               widgetHasText(radioCard, QStringLiteral("BLE backend: -")) &&
+               widgetHasText(radioCard, QStringLiteral("BLE state: -")) &&
+               widgetHasText(audioCard, QStringLiteral("Live audio: -")) &&
                !QFileInfo::exists(fakeProcess->lastAudioWavPath) &&
                !macroResetAction->isEnabled() &&
                startAction->isEnabled() && !stopAction->isEnabled() &&
@@ -670,80 +757,51 @@ int main(int argc, char** argv) {
                attachControl.disconnects >= 1 && attachUart.disconnects >= 1;
     }));
 
-    // Layout save: close the shown window and check that the geometry and
-    // dock state are written and restored, including a floating dock.
+    // Geometry save: close the shown window and check that the geometry is
+    // written and restored. The layout itself is fixed.
     window.resize(1000, 800);
-    if (audioDock) {
-        audioDock->setFloating(true);
-    }
     showHidden(&window);
     QCoreApplication::processEvents();
     window.close();
     {
         QSettings saved;
         CHECK(!saved.value(QStringLiteral("window/geometry")).toByteArray().isEmpty());
-        CHECK(!saved.value(QStringLiteral("window/dockState")).toByteArray().isEmpty());
+        CHECK(!saved.contains(QStringLiteral("window/dockState")));
     }
     {
         FakeEmuProcess* restoredProcess = new FakeEmuProcess();
         MainWindow restored(restoredProcess);
         CHECK(restored.size() == QSize(1000, 800));
-        QDockWidget* restoredAudio =
-            restored.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
+        QWidget* restoredAudio = restored.findChild<QWidget*>(QStringLiteral("AudioDock"));
         CHECK(restoredAudio != nullptr);
-        if (restoredAudio) {
-            CHECK(restoredAudio->isFloating());
-        }
-        QComboBox* restoredLayout =
-            restored.findChild<QComboBox*>(QStringLiteral("LayoutPresetBox"));
-        CHECK(restoredLayout != nullptr);
-        if (restoredLayout) {
-            CHECK(restoredLayout->currentData().toInt() == int(LayoutPreset::All));
-        }
+        CHECK(restored.findChildren<QDockWidget*>().isEmpty());
+        WireOverlay* restoredWires =
+            restored.findChild<WireOverlay*>(QStringLiteral("WireOverlay"));
+        CHECK(restoredWires != nullptr && restoredWires->wireCount() == 7);
         closeHidden(&restored);
     }
 
-    // Invalid saved data must leave the default window size and dock layout.
+    // Invalid saved data must leave the default window size and fixed layout.
     {
         QSettings store;
         store.setValue(QStringLiteral("window/geometry"), QByteArrayLiteral("invalid"));
-        store.setValue(QStringLiteral("window/dockState"), QByteArrayLiteral("invalid"));
         store.sync();
     }
     {
         FakeEmuProcess* fallbackProcess = new FakeEmuProcess();
         MainWindow fallback(fallbackProcess);
-        CHECK(fallback.size() == QSize(1020, 800));
-        QDockWidget* audio = fallback.findChild<QDockWidget*>(QStringLiteral("AudioDock"));
-        QDockWidget* battery =
-            fallback.findChild<QDockWidget*>(QStringLiteral("BatteryDock"));
-        QDockWidget* logDock =
-            fallback.findChild<QDockWidget*>(QStringLiteral("UartLogDock"));
-        CHECK(audio != nullptr);
-        CHECK(battery != nullptr);
-        CHECK(logDock != nullptr);
-        if (audio) {
-            CHECK(!audio->isFloating());
-            CHECK(fallback.dockWidgetArea(audio) == Qt::LeftDockWidgetArea);
-        }
-        if (battery) {
-            CHECK(fallback.dockWidgetArea(battery) == Qt::RightDockWidgetArea);
-        }
-        if (logDock) {
-            CHECK(fallback.dockWidgetArea(logDock) == Qt::BottomDockWidgetArea);
-        }
-        QDockWidget* sd =
-            fallback.findChild<QDockWidget*>(QStringLiteral("SdCardDock"));
-        QDockWidget* radio =
-            fallback.findChild<QDockWidget*>(QStringLiteral("RadioDock"));
-        CHECK(sd != nullptr && sd->isHidden());
-        CHECK(radio != nullptr && radio->isHidden());
-        QComboBox* fallbackLayout =
-            fallback.findChild<QComboBox*>(QStringLiteral("LayoutPresetBox"));
-        CHECK(fallbackLayout != nullptr);
-        if (fallbackLayout) {
-            CHECK(fallbackLayout->currentData().toInt() == int(LayoutPreset::Demo));
-        }
+        CHECK(fallback.size() == QSize(1120, 860));
+        QWidget* audio = fallback.findChild<QWidget*>(QStringLiteral("AudioDock"));
+        QWidget* battery = fallback.findChild<QWidget*>(QStringLiteral("BatteryDock"));
+        QWidget* radio = fallback.findChild<QWidget*>(QStringLiteral("RadioDock"));
+        QWidget* sd = fallback.findChild<QWidget*>(QStringLiteral("SdCardDock"));
+        QWidget* display = fallback.findChild<QWidget*>(QStringLiteral("DisplayCard"));
+        CHECK(audio != nullptr && !audio->isHidden());
+        CHECK(battery != nullptr && !battery->isHidden());
+        CHECK(radio != nullptr && !radio->isHidden());
+        CHECK(sd != nullptr && !sd->isHidden());
+        CHECK(display != nullptr && !display->isHidden());
+        CHECK(fallback.findChildren<QDockWidget*>().isEmpty());
         closeHidden(&fallback);
     }
 
@@ -781,61 +839,15 @@ int main(int argc, char** argv) {
             QSettings store;
             store.sync();
             CHECK(!store.contains(QStringLiteral("window/geometry")));
-            CHECK(!store.contains(QStringLiteral("window/dockState")));
             CHECK(waitUntil([&] {
                 if (closeProcess->isActive() || closingWindow.isVisible()) {
                     return false;
                 }
                 QSettings saved;
                 saved.sync();
-                return saved.contains(QStringLiteral("window/geometry")) &&
-                       saved.contains(QStringLiteral("window/dockState"));
+                return saved.contains(QStringLiteral("window/geometry"));
             }));
         }
-    }
-
-    // An older saved dock state with no RadioDock must keep the new dock.
-    QByteArray oldDockState;
-    {
-        QMainWindow oldWindow;
-        QToolBar* bar = oldWindow.addToolBar(QStringLiteral("Main"));
-        bar->setObjectName(QStringLiteral("MainToolBar"));
-        const auto addDock = [&](const QString& name, Qt::DockWidgetArea area) {
-            QDockWidget* dock = new QDockWidget(name, &oldWindow);
-            dock->setObjectName(name);
-            oldWindow.addDockWidget(area, dock);
-        };
-        addDock(QStringLiteral("UartLogDock"), Qt::BottomDockWidgetArea);
-        addDock(QStringLiteral("BatteryDock"), Qt::RightDockWidgetArea);
-        addDock(QStringLiteral("SdCardDock"), Qt::RightDockWidgetArea);
-        addDock(QStringLiteral("LedDock"), Qt::RightDockWidgetArea);
-        addDock(QStringLiteral("AudioDock"), Qt::LeftDockWidgetArea);
-        oldDockState = oldWindow.saveState();
-    }
-    {
-        QSettings store;
-        store.remove(QStringLiteral("window/geometry"));
-        store.setValue(QStringLiteral("window/dockState"), oldDockState);
-        store.sync();
-    }
-    {
-        FakeEmuProcess* oldStateProcess = new FakeEmuProcess();
-        MainWindow oldStateWindow(oldStateProcess);
-        QDockWidget* radio = oldStateWindow.findChild<QDockWidget*>(QStringLiteral("RadioDock"));
-        CHECK(radio != nullptr);
-        if (radio) {
-            CHECK(!radio->isFloating());
-            CHECK(oldStateWindow.dockWidgetArea(radio) == Qt::LeftDockWidgetArea);
-            CHECK(radio->isHidden());
-            QComboBox* oldLayout =
-                oldStateWindow.findChild<QComboBox*>(QStringLiteral("LayoutPresetBox"));
-            CHECK(oldLayout != nullptr);
-            if (oldLayout) {
-                oldLayout->setCurrentIndex(oldLayout->findData(int(LayoutPreset::All)));
-                CHECK(!radio->isHidden());
-            }
-        }
-        closeHidden(&oldStateWindow);
     }
 
     // Landscape canvas: the picture turns 90 degrees anticlockwise, touch

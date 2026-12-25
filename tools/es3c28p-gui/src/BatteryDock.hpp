@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QDockWidget>
+#include <QWidget>
 
 #include "BatteryState.hpp"
 
@@ -10,11 +10,10 @@ class QPushButton;
 class QSlider;
 class QSpinBox;
 class QTimer;
-class QWidget;
 
-// Battery virtual part controls: cell voltage, load current, internal
-// resistance, live readback, and samples.
-class BatteryDock : public QDockWidget {
+// Battery card: cell voltage, load current, internal resistance, live
+// readback, and samples.
+class BatteryDock : public QWidget {
     Q_OBJECT
 public:
     explicit BatteryDock(QWidget* parent = nullptr);

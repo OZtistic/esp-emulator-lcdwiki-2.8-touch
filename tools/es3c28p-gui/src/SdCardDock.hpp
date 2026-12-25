@@ -1,15 +1,14 @@
 #pragma once
 
-#include <QDockWidget>
+#include <QWidget>
 
 #include "SdCardState.hpp"
 
 class QLabel;
 class QListWidget;
-class QWidget;
 
-// SD card state from the firmware UART: mount, size, and root file list.
-class SdCardDock : public QDockWidget {
+// Storage card: SD card state from the firmware UART: mount, size, and root files.
+class SdCardDock : public QWidget {
     Q_OBJECT
 public:
     explicit SdCardDock(QWidget* parent = nullptr);

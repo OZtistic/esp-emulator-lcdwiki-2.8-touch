@@ -1,14 +1,13 @@
 #pragma once
 
-#include <QDockWidget>
+#include <QWidget>
 
 #include "LedState.hpp"
 
 class QLabel;
-class QWidget;
 
-// WS2812 LED state from the firmware: frames, pixels, and color.
-class LedDock : public QDockWidget {
+// LED card: WS2812 state from the firmware: frames, pixels, and color.
+class LedDock : public QWidget {
     Q_OBJECT
 public:
     explicit LedDock(QWidget* parent = nullptr);

@@ -1,24 +1,21 @@
 #pragma once
 
 #include <QElapsedTimer>
-#include <QList>
 #include <QMainWindow>
 #include <QString>
 
 #include "FrameStore.hpp"
-#include "LayoutPreset.hpp"
 #include "Settings.hpp"
 
 class QAction;
-class QCheckBox;
 class QCloseEvent;
-class QComboBox;
-class QDockWidget;
 class QLabel;
 class QPlainTextEdit;
 class QProcess;
+class QPushButton;
 class QThread;
 class QTimer;
+class QWidget;
 
 class AudioDock;
 class BatteryDock;
@@ -30,6 +27,7 @@ class EmuControlClient;
 class EmuProcess;
 class EmuUartClient;
 class LiveAudioSink;
+class WireOverlay;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -54,10 +52,7 @@ private slots:
     void onEnHighClicked();
     void onScreenshotClicked();
     void onSaveLogClicked();
-    void onZoomChanged(int index);
-    void onFocusModeToggled(bool on);
     void onAlwaysOnTopToggled(bool on);
-    void onLayoutPresetChanged(int index);
     void onMacroResetReady();
     void onMacroTapCenter();
     void onMacroBattery();
@@ -95,7 +90,6 @@ private:
     void setupUi();
     void restoreWindowLayout();
     void saveWindowLayout();
-    void applyLayoutPreset(LayoutPreset preset);
     void setupWorkers();
     void connectClients(const QString& host, quint16 uartPort, quint16 controlPort);
     void disconnectClients();
@@ -113,9 +107,8 @@ private:
     void startEmulator();
     void finishRunFolderCheck(QProcess* probe, bool cancel);
     void cancelRunFolderCheck();
-    void showRunFolderCheckError();
+    void showRunFolderCheckError(const QString& details);
     bool processRunning() const;
-    bool checkEspEmu(const QString& distro);
     void showRunFilesMessage(const QString& message);
 
     Settings m_settings;
@@ -129,13 +122,20 @@ private:
     DisplayCanvas* m_canvas = nullptr;
     LiveAudioSink* m_liveAudio = nullptr;
     QPlainTextEdit* m_log = nullptr;
-    QDockWidget* m_logDock = nullptr;
-    QCheckBox* m_pauseBox = nullptr;
+    QPushButton* m_pauseButton = nullptr;
+    QLabel* m_lastLineLabel = nullptr;
     AudioDock* m_audioDock = nullptr;
     BatteryDock* m_batteryDock = nullptr;
     LedDock* m_ledDock = nullptr;
     RadioDock* m_radioDock = nullptr;
     SdCardDock* m_sdDock = nullptr;
+    QLabel* m_displayNote = nullptr;
+    QLabel* m_touchNote = nullptr;
+    QWidget* m_boardBody = nullptr;
+    WireOverlay* m_wires = nullptr;
+    QPushButton* m_zoomFit = nullptr;
+    QPushButton* m_zoomOne = nullptr;
+    QPushButton* m_zoomTwo = nullptr;
 
     QAction* m_startAction = nullptr;
     QAction* m_stopAction = nullptr;
@@ -145,9 +145,6 @@ private:
     QAction* m_enLowAction = nullptr;
     QAction* m_enHighAction = nullptr;
     QAction* m_screenshotAction = nullptr;
-    QComboBox* m_zoomBox = nullptr;
-    QComboBox* m_layoutBox = nullptr;
-    QAction* m_focusAction = nullptr;
     QAction* m_onTopAction = nullptr;
     QAction* m_macroResetAction = nullptr;
     QAction* m_macroTapAction = nullptr;
@@ -167,7 +164,6 @@ private:
     QTimer* m_readyTimer = nullptr;
 
     SessionState m_state = SessionState::Stopped;
-    QList<bool> m_focusSavedVisible;
     QString m_audioWavPath;
     bool m_controlConnected = false;
     bool m_uartConnected = false;

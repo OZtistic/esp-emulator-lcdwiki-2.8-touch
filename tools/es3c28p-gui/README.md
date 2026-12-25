@@ -1,12 +1,12 @@
-# ES3C28P desktop wrapper (M1 core, battery, SD card, LED, audio, Wi-Fi/Bluetooth dock)
+# ES3C28P desktop wrapper (fixed dark layout with cards and wires)
 
 A Qt 6 Windows app that shows the emulated ES3C28P LCD from the WSL
 emulator. It turns mouse input into touch, shows the firmware UART log,
 and controls the emulator process, chip reset, EN (chip reset pin), and
 run folder setup.
 
-This is milestone M0 and M1, plus the battery, SD card, LED, audio, and
-Wi-Fi/Bluetooth dock from M2.
+It has the M0 and M1 core, the M2 parts (battery, SD card, LED, audio, and
+Wi-Fi/Bluetooth), and a fixed dark web-like layout with wires.
 
 ## Requirements
 
@@ -79,10 +79,11 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 `es3c28p-gui-smoke.exe` runs a smoke test of the real window against fake
 control and UART servers and a fake emulator process. It triggers Start, Stop,
 and Attach, then checks the status text, action states, server connections,
-control commands, and settings. It also checks layout save and restore, save
-timing when closing during a stop, invalid layout fallback, and restore with
-a dock state that lacks the Radio dock. It exits with a non-zero code on
-failure.
+control commands, and settings. It also checks the fixed dark layout (no dock
+widgets, all cards visible, wire overlay with seven wires, top bar buttons and
+menus, card titles and subtitles, card positions, console buttons, zoom and
+rotate buttons), geometry save and restore, save timing when closing during a
+stop, and invalid geometry fallback. It exits with a non-zero code on failure.
 
 `build.ps1` runs both test programs and prints the number of checks. To run
 them by hand: `build/Release/es3c28p-gui-tests.exe` and
@@ -103,10 +104,13 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   instance this app started. Before launch, Start checks the run folder in
   WSL for each file in the Setup run file list, including `card.img`. If a
   file is missing, it shows a plain message with an **Open Setup** button
-  instead of starting.
+  instead of starting. The check stops after 30 s, to give a cold WSL start
+  time to finish. If the check fails, the dialog shows the exit code or
+  timeout, the decoded text from `wsl.exe`, and numbered steps to fix the WSL
+  distro or run folder in Setup.
 - **Stop**: disconnects the sockets and stops the process this app started.
   In attach mode it only disconnects. The WSL stop helper runs in the
-  background: the window stays responsive and the status bar shows
+  background: the window stays responsive and the top bar shows
   `Stopping emulator...`. Start stays disabled until the stop finishes.
 - **Attach...**: connects to an emulator that is already running on a host
   and two TCP ports. Use this when you started `esp-emu` yourself with
@@ -129,55 +133,65 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   the firmware `.bin` and `.elf`, the five part `.wasm` files, and the
   selected card image (or the repo default when present) to the run folder as
   `card.img`. It then checks that every copied file exists in the run folder,
-  and runs `wsl.exe -d <distro> -- bash -lc "command -v esp-emu"`. Both
-  results show in the dialog. It walks up from the exe location until it
-  finds the repo root (the folder with
-  `examples/boards/lcdwiki_es3c28p/board.json`). A cold WSL start can take
-  about 6 s, so the action waits up to 20 s plus 15 s. **Save** keeps the
-  settings; **Cancel** discards them.
+  and runs `wsl.exe -d <distro> -- bash -lc "command -v esp-emu"`. It walks
+  up from the exe location until it finds the repo root (the folder with
+  `examples/boards/lcdwiki_es3c28p/board.json`). The copy and the esp-emu
+  check run in the background, so the dialog stays responsive. A progress
+  bar and the status line show the current step: `copying files ... N of M`,
+  `checking esp-emu in WSL`, then the result. The button, **Save**,
+  **Cancel**, Esc, and the window close button are blocked until the work
+  finishes, so a copy cannot stop halfway. A cold WSL start can take about
+  6 s. The copy step stops after 20 s and the esp-emu check after 15 s; a
+  timeout or a failure shows in the status line. **Save** keeps the settings;
+  **Cancel** discards them.
 - **Window close**: if the local emulator is running or stopping, the window
   ignores the close request, starts or waits for the background stop, and
   closes itself when the stop finishes. The window stays responsive while
-  the status bar shows `Stopping emulator...`. The app saves the window size,
-  position, and dock layout when it closes.
-- **Window layout**: on startup the app restores the saved window geometry and
-  dock positions. Floating docks and the UART log dock return to the same
-  screen positions. If no saved layout exists, the default is **Demo
-  panels**: the screen, UART log, and Battery dock. The other docks stay
-  hidden.
-- **Reset chip**: sends `reset` on the control channel.
-- **Test tools**: a toolbar menu holds `EN low`, `EN high`, `Reset + ready`,
-  `Tap center`, and `Battery 3.6 V`. `EN low` sends `en low` (hold the chip
-  in reset) and `EN high` sends `en high` (let it boot). `Reset + ready`
-  sends `reset` and logs when the firmware prints `STAGE: ready` (15 s
-  timeout). `Tap center` sends `part touch input down:120,160`, then
-  `part touch input up` 80 ms later. `Battery 3.6 V` sends
-  `part battery input set:voltage=3.60` and reads the state. The actions are
-  disabled until the control channel connects.
-- **Save screen PNG...**: saves the current panel image as a PNG.
-- **Zoom**: Fit, 1x (240 x 320), or 2x (480 x 640). Scaling uses nearest
-  neighbour, so pixels stay sharp. In landscape the sizes are 320 x 240
-  and 640 x 480.
-- **Rotate to landscape / Back to portrait**: the button under the screen
-  toggles the view between portrait (240 x 320) and landscape (320 x 240).
-  From portrait it turns the picture 90 degrees anticlockwise and the button
-  reads **Back to portrait**. Click it again to return to portrait. Zoom
-  Fit/1x/2x, mouse touch coordinates, and **Save screen PNG...** use the
-  shown orientation; a landscape screenshot is a 320 x 240 PNG.
-- **Layout**: presets **Screen only** (no docks), **Demo panels** (UART log
-  and Battery dock), and **All panels** (all docks). Dock positions stay as
-  they are. A floating dock that a preset shows docks back into the main
-  window. Selecting a preset leaves Focus mode.
-- **Focus mode**: hides all docks. Click **Focus mode** again to show the
-  docks that were visible before.
-- **Always on top**: keeps the main window above other windows.
-- Every toolbar control, status item, and dock control has a tooltip that
-  says what it does. Before Start, each dock shows a short note instead of
-  blank values.
+  the top bar shows `Stopping emulator...`. The app saves the window size and
+  position when it closes.
+- **Fixed dark layout**: the window has a fixed web-like layout with a dark
+  theme and no dock widgets. The top bar has the brand, the main buttons, and
+  two menus. Below it, the stage has Speaker, LED, Battery, and Wi-Fi /
+  Bluetooth cards on the left; the board (white body, screen, zoom and rotate
+  buttons) in the center; and Display, Touch, and Storage cards on the right.
+  Curved wires run from each card to the board. Each wire is dim gray until
+  its part sends or gets input, then it lights in orange with moving dashes
+  for a moment: while sound plays, on codec inputs (microphone mute, test
+  tone), on battery voltage, load, or resistance changes, on touch down, move,
+  and up, on `SD:` UART lines, and on Reset chip or Restart + ready. The LED
+  wire stays dim because the demo only reports LED output. The radio wire
+  pulses on SoftAP and BLE emulator lines (the web page has no radio card).
+  The console panel is at the bottom. On startup the app restores only the
+  saved window size and position. Invalid saved geometry falls back to the
+  default size (1120 x 860).
+- **Top bar**: **Start**, **Stop**, **Reset chip**, and **Restart + ready**
+  buttons; an **Emulator** menu with **Setup...**, **Attach...**, and **Always
+  on top**; and a **Test tools** menu with **EN low**, **EN high**, **Tap
+  center**, and **Battery 3.6 V**. **Reset chip** sends `reset` on the control
+  channel. **Restart + ready** sends `reset` and logs when the firmware prints
+  `STAGE: ready` (15 s timeout). **EN low** sends `en low` (hold the chip in
+  reset) and **EN high** sends `en high` (let it boot). **Tap center** sends
+  `part touch input down:120,160`, then `part touch input up` 80 ms later.
+  **Battery 3.6 V** sends `part battery input set:voltage=3.60` and reads the
+  state. The control actions are disabled until the control channel connects.
+- **Display card**: a **Save screen PNG...** button saves the current panel
+  image as a PNG. Under the board, **Fit**, **1x** (240 x 320), and **2x**
+  (480 x 640) set the zoom. Scaling uses nearest neighbour, so pixels stay
+  sharp. In landscape the sizes are 320 x 240 and 640 x 480. **Rotate to
+  landscape / Back to portrait** toggles the view between portrait (240 x 320)
+  and landscape (320 x 240). From portrait it turns the picture 90 degrees
+  anticlockwise and the button reads **Back to portrait**. Click it again to
+  return to portrait. Zoom, mouse touch coordinates, and **Save screen PNG...**
+  use the shown orientation; a landscape screenshot is a 320 x 240 PNG.
+- **Touch card**: a **Tap center** button sends the same tap as the Test tools
+  menu. The card shows `Ready.` when the control link connects.
+- Every top bar button, pill, menu item, and card control has a tooltip that
+  says what it does. Before Start, each card shows a short note
+  (`Press Start to run the demo.`) instead of blank values.
 - **Mouse on the canvas**: left press sends
   `part touch input down:X,Y`, drag sends `move:X,Y`, and release sends
   `up`. Coordinates are the native 240 x 320 panel pixels.
-- **Battery dock**: the voltage slider is the cell rest (open-circuit)
+- **Battery card**: the voltage slider is the cell rest (open-circuit)
   voltage, 3.00 to 4.20 V (10 mV steps). It sends `part battery input
   set:voltage=<volts>` 120 ms after the last change. The **load** slider
   covers 0 to 400 mA (5 mA steps) and sends `part battery input
@@ -193,7 +207,7 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   control channel connects. Start and Attach reset rest voltage to 3.70 V,
   load to 0 mA, and resistance to 150 mΩ. Stop or a control disconnect
   clears the readback and samples and disables the controls.
-- **Audio dock**: shows the ES8311 codec state from `part codec state`,
+- **Speaker card**: shows the ES8311 codec state from `part codec state`,
   which it polls every 500 ms. It shows `State: playing` or `State: silent`,
   the level in dBFS, the volume in dB, mute and amplifier state, the play and
   record rates, the microphone state, and the microphone tone. It shows
@@ -205,7 +219,7 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   8000 Hz; 0 is `Off`. A change sends `part codec input set:tone-hz=<Hz>` and
   reads the state again. The control is disabled until the control channel
   connects, and while the microphone is muted. Start clears the tone. Attach
-  clears the dock, then shows the attached emulator's current state and tone.
+  clears the card, then shows the attached emulator's current state and tone.
   Stop or a control disconnect resets the labels and disables the control. For a
   local Start, the wrapper passes `--part-wav codec=<temp WAV>` to esp-emu and
   plays the growing mono 16-bit PCM file on the default Windows audio device
@@ -217,12 +231,12 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   `Playing`, `-`, or `Unavailable`. Stop, a process exit, or closing the
   window stops playback and removes the temp WAV. Attach has no live audio
   because the wrapper did not start that emulator.
-- **LED dock**: shows the WS2812 state and color from the firmware. It polls
+- **LED card**: shows the WS2812 state and color from the firmware. It polls
   `part led state` every 500 ms and shows `State: set` after a frame latches,
   `State: no frame` before that, the frame and pixel counts, and the color
   swatch and hex for the first pixel. Start, Attach, Stop, or a control
   disconnect resets it to `-`.
-- **Wi-Fi / Bluetooth dock**: shows the emulator Wi-Fi SoftAP details from
+- **Wi-Fi / Bluetooth card**: shows the emulator Wi-Fi SoftAP details from
   the Start output line `WiFi SoftAP: <security> for SSID '<ssid>'`:
   `Wi-Fi: SoftAP`, the SSID, and the security text. It shows `Wi-Fi: -` until
   that line arrives. For BLE it shows the selected backend from Setup and
@@ -231,7 +245,7 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   firmware`. Start, Attach, Stop, or an emulator exit clears the radio details
   to `-`. A control disconnect keeps the radio details. Attach cannot read the
   Start line, so the radio details stay at `-`.
-- **SD card dock**: shows `Mounted: yes` or `Mounted: no`, the card size in
+- **Storage (SD) card**: shows `Mounted: yes` or `Mounted: no`, the card size in
   MiB, and the root file names. It reads the firmware UART lines `SD:
   mounted <n> MiB`, `SD: file <name>`, `SD: no card (...)`, and `SD: could
   not list ...`. It also shows `Mounted: no` with a plain note when the image
@@ -240,27 +254,29 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   It skips root file names with non-printable characters and shows
   `Card root looks corrupt: non-printable file names skipped.`
   Start and Attach reset it to `-`. Stop or a UART disconnect resets it too.
-  On Attach to an emulator that already booted, the dock stays at `-` and
+  On Attach to an emulator that already booted, the card stays at `-` and
   shows `Press Reset chip to read the SD card.` until a Reset prints the SD lines
   again.
-- **UART log dock**: shows lines from UART0. Gray `[gui]` lines are app
-  messages (connection state, reset, EN, first frame, first ping, touch
-  latency). `[emu]` lines are emulator stderr. Lines are colour-coded on
-  screen only, and the stored line text is unchanged: green `STAGE:`
-  progress lines (bold green for `STAGE: ready`), blue `TOUCH:` lines,
-  purple `SD:` lines, orange `BATTERY:` lines, yellow `warning`/`W (` lines,
-  and bold dark red on a light red background for `error`, `panic`,
-  `assert`, `Guru Meditation`, `timed out`, `failed`, `stalled`, or `abort`
-  lines (in firmware, `[gui]`, and `[emu]` lines). The dock can be dragged
-  out into its own window. Long lines wrap on screen only; the stored lines
-  and copy text stay the same. "Pause log" freezes firmware lines;
-  "Clear" empties the log. "Save..." writes the log as plain UTF-8 text to
-  a file (default name `es3c28p-uart-<date>-<time>.log` in Documents) and
-  logs `[gui] log saved: <path>` or `[gui] log save failed: <path>`.
-- **Status bar**: session state, last `STAGE:` line, ping round-trip time,
-  last display frame time and row count, panel coordinate under the mouse,
-  and touch-to-log time. States are Stopped, Starting (15 s timeout),
-  Connected, Stalled (control replies time out), Stopping, and Failed.
+- **Console (UART log)**: shows lines from UART0, with the last line shown
+  next to the `Console` title. Dim gray `[gui]` lines are app messages
+  (connection state, reset, EN, first frame, first ping, touch latency).
+  `[emu]` lines are emulator stderr. Lines are colour-coded on screen only,
+  and the stored line text is unchanged: bright green `STAGE:` progress lines
+  (bold green for `STAGE: ready`), blue `TOUCH:` lines, purple `SD:` lines,
+  orange `BATTERY:` lines, yellow `warning`/`W (` lines, and bold light red
+  for `error`, `panic`, `assert`, `Guru Meditation`,
+  `timed out`, `failed`, `stalled`, or `abort` lines (in firmware, `[gui]`,
+  and `[emu]` lines). Long lines wrap on screen only; the stored lines and
+  copy text stay the same. **Wrap** turns line wrap on or off (on by
+  default). **Pause log** freezes firmware lines. **Clear** empties the log.
+  **Save...** writes the log as plain UTF-8 text to a file (default name
+  `es3c28p-uart-<date>-<time>.log` in Documents) and logs
+  `[gui] log saved: <path>` or `[gui] log save failed: <path>`.
+- **Status pills (top bar)**: session state, last `STAGE:` line, panel
+  coordinate under the mouse, touch-to-log time, ping round-trip time, and
+  last display frame time and row count. States are Stopped, Starting (15 s
+  timeout), Connected, Stalled (control replies time out), Stopping, and
+  Failed.
 
 The app uses one control socket and one UART socket. The control thread
 polls `part display render` with one request in flight, decodes the reply
@@ -320,7 +336,7 @@ After the setup, timeout, and redraw changes, I retested on the rebuilt app:
 Setup Check esp-emu found esp-emu and Copy run files copied the seven files
 (no `card.img` in the repo). Start showed the first frame, decode time,
 first paint, and first ping with no redraw errors. A touch drag left no
-trail and the status bar showed a 15-row frame. Attach showed a full 320-row
+trail and the frame readout showed 15 rows. Attach showed a full 320-row
 frame and the colour bars, not a black screen. With the external emulator
 paused (`kill -STOP`), the control reply timed out after 3000 ms and the
 state stayed `Stalled, retrying control...`. After `kill -CONT`, a reply
@@ -338,8 +354,8 @@ at a time; the app holds that client while connected.
 ## Settings
 
 Host, UART port, control port, WSL distro, run folder, card image path, BLE
-controller settings (mode, TCP host and port, adapter), window geometry, and
-dock layout are saved with `QSettings` (organization
+controller settings (mode, TCP host and port, adapter), and window geometry
+are saved with `QSettings` (organization
 `OZtistic`, app `es3c28p-gui`). Only the attach dialog edits the ports now.
 
 ## Not in M1
@@ -347,6 +363,6 @@ dock layout are saved with `QSettings` (organization
 - Wi-Fi controls or live Bluetooth link state (esp-emu 1.6.0 logs the
   SoftAP configuration and BLE interception lines, not association or
   connection state).
-- Microphone WAV file input (the audio dock can inject a test tone only;
+- Microphone WAV file input (the Speaker card can inject a test tone only;
   the firmware keeps the microphone muted).
 - Flashing the real board.

@@ -4,22 +4,33 @@
 #include <QLabel>
 #include <QVBoxLayout>
 
-LedDock::LedDock(QWidget* parent) : QDockWidget(tr("LED"), parent) {
+LedDock::LedDock(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("LedDock"));
-    setAllowedAreas(Qt::AllDockWidgetAreas);
-    setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    setProperty("card", true);
+    setAttribute(Qt::WA_StyledBackground, true);
+    setMinimumWidth(240);
+    setMaximumWidth(292);
 
-    QWidget* panel = new QWidget(this);
-    panel->setMinimumWidth(210);
-    QVBoxLayout* layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(6);
+    QVBoxLayout* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(13, 11, 13, 13);
+    layout->setSpacing(8);
 
-    m_emptyLabel = new QLabel(tr("Press Start to see the LED color and frame count."), panel);
+    QHBoxLayout* heading = new QHBoxLayout();
+    QLabel* title = new QLabel(tr("LED"), this);
+    title->setProperty("cardTitle", true);
+    QLabel* subtitle = new QLabel(tr("WS2812 · GPIO 42"), this);
+    subtitle->setProperty("cardSub", true);
+    heading->addWidget(title);
+    heading->addStretch(1);
+    heading->addWidget(subtitle);
+    layout->addLayout(heading);
+
+    m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
     m_emptyLabel->setWordWrap(true);
+    m_emptyLabel->setProperty("muted", true);
     layout->addWidget(m_emptyLabel);
 
-    m_details = new QWidget(panel);
+    m_details = new QWidget(this);
     QVBoxLayout* detailsLayout = new QVBoxLayout(m_details);
     detailsLayout->setContentsMargins(0, 0, 0, 0);
     detailsLayout->setSpacing(6);
@@ -31,7 +42,7 @@ LedDock::LedDock(QWidget* parent) : QDockWidget(tr("LED"), parent) {
     QHBoxLayout* colorRow = new QHBoxLayout();
     colorRow->setSpacing(8);
     m_swatch = new QLabel(m_details);
-    m_swatch->setFixedSize(26, 26);
+    m_swatch->setFixedSize(22, 22);
     m_swatch->setToolTip(tr("Latest LED color."));
     m_colorLabel = new QLabel(m_details);
     m_colorLabel->setToolTip(tr("Latest LED color as #rrggbb."));
@@ -46,7 +57,6 @@ LedDock::LedDock(QWidget* parent) : QDockWidget(tr("LED"), parent) {
 
     layout->addWidget(m_details);
     layout->addStretch(1);
-    setWidget(panel);
 
     reset();
 }
@@ -63,7 +73,8 @@ void LedDock::reset() {
 void LedDock::setColor(const QString& color) {
     const QString swatchColor = color.isEmpty() ? QStringLiteral("#303030") : color;
     m_swatch->setStyleSheet(
-        QStringLiteral("background-color: %1; border: 1px solid #707070;").arg(swatchColor));
+        QStringLiteral("background-color: %1; border: 1px solid #707070; border-radius: 4px;")
+            .arg(swatchColor));
     m_colorLabel->setText(color.isEmpty() ? tr("Color: -") : tr("Color: %1").arg(color));
 }
 

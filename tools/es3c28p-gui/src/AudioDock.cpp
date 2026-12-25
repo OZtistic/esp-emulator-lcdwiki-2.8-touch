@@ -2,27 +2,41 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
-AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
+#include <algorithm>
+
+AudioDock::AudioDock(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("AudioDock"));
-    setAllowedAreas(Qt::AllDockWidgetAreas);
-    setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    setProperty("card", true);
+    setAttribute(Qt::WA_StyledBackground, true);
+    setMinimumWidth(240);
+    setMaximumWidth(292);
 
-    QWidget* panel = new QWidget(this);
-    panel->setMinimumWidth(210);
-    QVBoxLayout* layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(6);
+    QVBoxLayout* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(13, 11, 13, 13);
+    layout->setSpacing(8);
 
-    m_emptyLabel = new QLabel(tr("Press Start to see the sound values."), panel);
+    QHBoxLayout* heading = new QHBoxLayout();
+    QLabel* title = new QLabel(tr("Speaker"), this);
+    title->setProperty("cardTitle", true);
+    QLabel* subtitle = new QLabel(tr("ES8311 · I2S · 0x18"), this);
+    subtitle->setProperty("cardSub", true);
+    heading->addWidget(title);
+    heading->addStretch(1);
+    heading->addWidget(subtitle);
+    layout->addLayout(heading);
+
+    m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
     m_emptyLabel->setWordWrap(true);
+    m_emptyLabel->setProperty("muted", true);
     layout->addWidget(m_emptyLabel);
 
-    m_details = new QWidget(panel);
+    m_details = new QWidget(this);
     QVBoxLayout* detailsLayout = new QVBoxLayout(m_details);
     detailsLayout->setContentsMargins(0, 0, 0, 0);
     detailsLayout->setSpacing(6);
@@ -33,6 +47,13 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
     };
     addLabel(m_stateLabel);
     addLabel(m_levelLabel);
+    m_levelBar = new QProgressBar(m_details);
+    m_levelBar->setObjectName(QStringLiteral("AudioLevelBar"));
+    m_levelBar->setRange(0, 100);
+    m_levelBar->setValue(0);
+    m_levelBar->setTextVisible(false);
+    m_levelBar->setToolTip(tr("Output level meter in dBFS."));
+    detailsLayout->addWidget(m_levelBar);
     addLabel(m_volumeLabel);
     addLabel(m_mutedLabel);
     addLabel(m_amplifierLabel);
@@ -49,6 +70,7 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
     detailsLayout->addWidget(m_liveLabel);
 
     m_micButton = new QPushButton(tr("Mute microphone"), m_details);
+    m_micButton->setProperty("small", true);
     m_micButton->setToolTip(tr("Mute or unmute the microphone (ES8311 ADC serial output)."));
     detailsLayout->addWidget(m_micButton);
 
@@ -67,7 +89,6 @@ AudioDock::AudioDock(QWidget* parent) : QDockWidget(tr("Audio"), parent) {
 
     layout->addWidget(m_details);
     layout->addStretch(1);
-    setWidget(panel);
 
     connect(m_toneBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int hz) {
         if (m_toneBox->isEnabled()) {
@@ -95,6 +116,7 @@ void AudioDock::reset() {
     m_toneBox->setValue(0);
     m_stateLabel->setText(tr("State: -"));
     m_levelLabel->setText(tr("Level: -"));
+    m_levelBar->setValue(0);
     m_volumeLabel->setText(tr("Volume: -"));
     m_mutedLabel->setText(tr("Muted: -"));
     m_amplifierLabel->setText(tr("Amplifier: -"));
@@ -122,6 +144,9 @@ void AudioDock::setState(const AudioState& state) {
     m_emptyLabel->setVisible(false);
     m_stateLabel->setText(state.playing ? tr("State: playing") : tr("State: silent"));
     m_levelLabel->setText(tr("Level: %1 dBFS").arg(state.levelDbfs));
+    m_levelBar->setValue(state.playing
+                             ? std::clamp((state.levelDbfs + 60) * 100 / 60, 0, 100)
+                             : 0);
     m_volumeLabel->setText(
         tr("Volume: %1 dB").arg(QString::number(state.volumeDb, 'f', 1)));
     m_mutedLabel->setText(state.muted ? tr("Muted: yes") : tr("Muted: no"));

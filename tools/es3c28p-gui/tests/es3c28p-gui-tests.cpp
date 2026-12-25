@@ -22,7 +22,6 @@
 #include "EmuControlClient.hpp"
 #include "EmuProcessCommand.hpp"
 #include "FrameStore.hpp"
-#include "LayoutPreset.hpp"
 #include "LedState.hpp"
 #include "LiveAudioRate.hpp"
 #include "LogSave.hpp"
@@ -736,6 +735,28 @@ void testRunFolderCheck() {
     CHECK(missing.value(0) == QStringLiteral("board.json"));
     CHECK(missing.value(1) == QStringLiteral("card.img"));
     CHECK(parseMissingRunFiles(QString()).isEmpty());
+
+    QByteArray utf16;
+    utf16.append("\xff\xfe" "H\x00i\x00\n\x00", 8);
+    CHECK(decodeWslOutput(utf16) == QStringLiteral("Hi\n"));
+    QByteArray utf16NoBom;
+    utf16NoBom.append("A\x00" "B\x00" "\n\x00", 6);
+    CHECK(decodeWslOutput(utf16NoBom) == QStringLiteral("AB\n"));
+    CHECK(decodeWslOutput(QByteArray("plain text\n")) == QStringLiteral("plain text\n"));
+    CHECK(decodeWslOutput(QByteArray()).isEmpty());
+
+    const QString message = runFolderCheckErrorMessage(
+        QStringLiteral("Debian"),
+        QStringLiteral("wsl.exe exit code 127.\nThere is no distribution."));
+    CHECK(message.contains(QStringLiteral("Could not check the run folder in WSL.")));
+    CHECK(message.contains(QStringLiteral("Details:")));
+    CHECK(message.contains(QStringLiteral("exit code 127")));
+    CHECK(message.contains(QStringLiteral("There is no distribution.")));
+    CHECK(message.contains(QStringLiteral("How to fix:")));
+    CHECK(message.contains(QStringLiteral("wsl.exe -d \"Debian\" -- true")));
+    CHECK(message.contains(QStringLiteral("Check and copy files")));
+    CHECK(runFolderCheckErrorMessage(QStringLiteral("Debian"), QString())
+              .contains(QStringLiteral("gave no details")));
 }
 
 void testPingPriority() {
@@ -911,17 +932,6 @@ void testProcessCommands() {
     CHECK(args.value(5) == start);
 }
 
-void testLayoutPresets() {
-    const DockVisibility deviceOnly = layoutPresetDocks(LayoutPreset::DeviceOnly);
-    CHECK(!deviceOnly.log && !deviceOnly.battery && !deviceOnly.sd && !deviceOnly.led &&
-          !deviceOnly.audio && !deviceOnly.radio);
-    const DockVisibility demo = layoutPresetDocks(LayoutPreset::Demo);
-    CHECK(demo.log && demo.battery);
-    CHECK(!demo.sd && !demo.led && !demo.audio && !demo.radio);
-    const DockVisibility all = layoutPresetDocks(LayoutPreset::All);
-    CHECK(all.log && all.battery && all.sd && all.led && all.audio && all.radio);
-}
-
 void testMacros() {
     CHECK(Macros::tapDownCommand() == QStringLiteral("part touch input down:120,160"));
     CHECK(Macros::tapUpCommand() == QStringLiteral("part touch input up"));
@@ -965,38 +975,38 @@ void testLogStyle() {
     CHECK(!plain.bold);
 
     const LogLineStyle boot = styleForLogLine(QStringLiteral("STAGE: boot"), false);
-    CHECK(boot.color == QStringLiteral("#2e7d32"));
+    CHECK(boot.color == QStringLiteral("#4fd18b"));
     CHECK(!boot.bold);
     const LogLineStyle ready = styleForLogLine(QStringLiteral("STAGE: ready"), false);
-    CHECK(ready.color == QStringLiteral("#2e7d32"));
+    CHECK(ready.color == QStringLiteral("#4fd18b"));
     CHECK(ready.bold);
     CHECK(styleForLogLine(QStringLiteral("TOUCH: x=120 y=160"), false).color ==
-          QStringLiteral("#1565c0"));
+          QStringLiteral("#6ea8fe"));
     CHECK(styleForLogLine(QStringLiteral("SD: mounted 4 MiB"), false).color ==
-          QStringLiteral("#6a1b9a"));
+          QStringLiteral("#c58cff"));
     CHECK(styleForLogLine(QStringLiteral("BATTERY: adc_mv=1850 battery_mv=3700"), false).color ==
-          QStringLiteral("#b25e00"));
+          QStringLiteral("#ff9d5c"));
 
     const LogLineStyle error = styleForLogLine(QStringLiteral("E (123) wifi: failed"), false);
-    CHECK(error.color == QStringLiteral("#c62828"));
-    CHECK(!error.background.isEmpty());
+    CHECK(error.color == QStringLiteral("#ff8080"));
+    CHECK(error.background.isEmpty());
     CHECK(error.bold);
     const LogLineStyle guru =
         styleForLogLine(QStringLiteral("Guru Meditation Error: Core 0 panic'ed"), false);
-    CHECK(guru.color == QStringLiteral("#c62828"));
+    CHECK(guru.color == QStringLiteral("#ff8080"));
     CHECK(guru.bold);
 
     const LogLineStyle guiError =
         styleForLogLine(QStringLiteral("[gui] error: start timed out after 15 s"), true);
-    CHECK(guiError.color == QStringLiteral("#c62828"));
+    CHECK(guiError.color == QStringLiteral("#ff8080"));
     CHECK(guiError.bold);
     const LogLineStyle gui = styleForLogLine(QStringLiteral("[gui] reset"), true);
-    CHECK(gui.color == QStringLiteral("#8a8a8a"));
+    CHECK(gui.color == QStringLiteral("#5c6172"));
     CHECK(!gui.bold);
     const LogLineStyle emu = styleForLogLine(QStringLiteral("[emu] machine ready"), true);
-    CHECK(emu.color == QStringLiteral("#8a8a8a"));
+    CHECK(emu.color == QStringLiteral("#5c6172"));
     const LogLineStyle warning = styleForLogLine(QStringLiteral("W (88) sd: slow"), false);
-    CHECK(warning.color == QStringLiteral("#9a6a00"));
+    CHECK(warning.color == QStringLiteral("#e8b455"));
     CHECK(!warning.bold);
 
     // A stage line with extra spaces is still a stage line.
@@ -1022,7 +1032,6 @@ int main(int argc, char** argv) {
     testRunFolderCheck();
     testPingPriority();
     testProcessCommands();
-    testLayoutPresets();
     testMacros();
     testLogSave();
     testLogStyle();

@@ -31,26 +31,26 @@ inline bool logLineHasWarningWord(const QString& line) {
 inline LogLineStyle styleForLogLine(const QString& line, bool system) {
     const QString trimmed = line.trimmed();
     if (logLineHasErrorWord(trimmed)) {
-        return {QStringLiteral("#c62828"), QStringLiteral("#fde2e1"), true};
+        return {QStringLiteral("#ff8080"), QString(), true};
     }
     if (logLineHasWarningWord(trimmed)) {
-        return {QStringLiteral("#9a6a00"), QString(), false};
+        return {QStringLiteral("#e8b455"), QString(), false};
     }
     if (system) {
-        return {QStringLiteral("#8a8a8a"), QString(), false};
+        return {QStringLiteral("#5c6172"), QString(), false};
     }
     if (trimmed.startsWith(QStringLiteral("STAGE:"))) {
         const bool ready = trimmed.mid(6).trimmed() == QStringLiteral("ready");
-        return {QStringLiteral("#2e7d32"), QString(), ready};
+        return {QStringLiteral("#4fd18b"), QString(), ready};
     }
     if (trimmed.startsWith(QStringLiteral("TOUCH:"))) {
-        return {QStringLiteral("#1565c0"), QString(), false};
+        return {QStringLiteral("#6ea8fe"), QString(), false};
     }
     if (trimmed.startsWith(QStringLiteral("SD:"))) {
-        return {QStringLiteral("#6a1b9a"), QString(), false};
+        return {QStringLiteral("#c58cff"), QString(), false};
     }
     if (trimmed.startsWith(QStringLiteral("BATTERY:"))) {
-        return {QStringLiteral("#b25e00"), QString(), false};
+        return {QStringLiteral("#ff9d5c"), QString(), false};
     }
     return {};
 }

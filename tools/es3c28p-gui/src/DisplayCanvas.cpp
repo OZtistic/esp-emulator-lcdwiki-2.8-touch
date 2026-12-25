@@ -144,7 +144,7 @@ void DisplayCanvas::paintEvent(QPaintEvent* event) {
     timer.start();
     {
         QPainter painter(this);
-        painter.fillRect(event->rect(), QColor(28, 28, 30));
+        painter.fillRect(event->rect(), QColor(0, 0, 0));
         painter.setClipRect(event->rect());
 
         const QRectF panel = panelRect();
@@ -162,8 +162,8 @@ void DisplayCanvas::paintEvent(QPaintEvent* event) {
             painter.drawImage(QRectF(-w / 2.0, -h / 2.0, w, h), image);
             painter.restore();
 
-            QPen border(QColor(75, 75, 82));
-            border.setWidth(1);
+            QPen border(QColor(8, 8, 11));
+            border.setWidth(2);
             painter.setPen(border);
             painter.drawRect(panel.adjusted(-0.5, -0.5, 0.5, 0.5));
 

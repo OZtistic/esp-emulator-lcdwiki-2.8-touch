@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QDir>
 #include <QFileInfo>
 #include <QList>
@@ -83,4 +84,48 @@ inline QStringList parseMissingRunFiles(const QString& output) {
         }
     }
     return missing;
+}
+
+// wsl.exe writes some errors as UTF-16LE. Decode both UTF-16LE and UTF-8 text.
+inline QString decodeWslOutput(const QByteArray& bytes) {
+    QByteArray data = bytes;
+    const bool hasBom = data.startsWith("\xff\xfe");
+    if (hasBom) {
+        data.remove(0, 2);
+    }
+    // In ASCII UTF-16LE text every high byte (the odd byte) is zero.
+    int zeroHighBytes = 0;
+    for (int i = 1; i < data.size(); i += 2) {
+        if (data.at(i) == '\0') {
+            ++zeroHighBytes;
+        }
+    }
+    const bool utf16le = hasBom || (!data.isEmpty() && zeroHighBytes * 4 >= data.size());
+    if (!utf16le) {
+        return QString::fromUtf8(data);
+    }
+    QString text;
+    const int units = data.size() / 2;
+    text.reserve(units);
+    for (int i = 0; i < units; ++i) {
+        const quint16 low = uchar(data.at(2 * i));
+        const quint16 high = quint16(uchar(data.at(2 * i + 1))) << 8;
+        text.append(QChar(quint16(low | high)));
+    }
+    return text;
+}
+
+inline QString runFolderCheckErrorMessage(const QString& distro, const QString& details) {
+    const QString cleanDetails = details.trimmed();
+    QString message = QStringLiteral("Could not check the run folder in WSL.\n\nDetails:\n");
+    message += cleanDetails.isEmpty() ? QStringLiteral("wsl.exe gave no details.")
+                                      : cleanDetails;
+    message += QStringLiteral(
+                   "\n\nHow to fix:\n"
+                   "1. Open Setup and check the WSL distro name and run folder.\n"
+                   "2. In a terminal, run: wsl.exe -d \"%1\" -- true\n"
+                   "3. If that command fails, fix WSL or set the correct distro in Setup.\n"
+                   "4. Use Check and copy files in Setup, then press Start again.")
+                   .arg(distro);
+    return message;
 }

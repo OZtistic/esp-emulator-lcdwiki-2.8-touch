@@ -2,7 +2,7 @@
 
 #include <QString>
 
-// Fixed toolbar macros (WRAPPER-PLAN.md M3 item 1).
+// Top bar macro actions (WRAPPER-PLAN.md M3 item 1).
 namespace Macros {
 
 inline constexpr int kTapCenterX = 120;

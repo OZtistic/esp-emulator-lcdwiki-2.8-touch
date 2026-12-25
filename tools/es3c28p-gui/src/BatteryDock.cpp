@@ -11,22 +11,33 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-BatteryDock::BatteryDock(QWidget* parent) : QDockWidget(tr("Battery"), parent) {
+BatteryDock::BatteryDock(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("BatteryDock"));
-    setAllowedAreas(Qt::AllDockWidgetAreas);
-    setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    setProperty("card", true);
+    setAttribute(Qt::WA_StyledBackground, true);
+    setMinimumWidth(240);
+    setMaximumWidth(292);
 
-    QWidget* panel = new QWidget(this);
-    panel->setMinimumWidth(210);
-    QVBoxLayout* layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(6, 6, 6, 6);
-    layout->setSpacing(6);
+    QVBoxLayout* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(13, 11, 13, 13);
+    layout->setSpacing(8);
 
-    m_emptyLabel = new QLabel(tr("Press Start to see the battery values and set the load."), panel);
+    QHBoxLayout* heading = new QHBoxLayout();
+    QLabel* title = new QLabel(tr("Battery"), this);
+    title->setProperty("cardTitle", true);
+    QLabel* subtitle = new QLabel(tr("ADC · GPIO 9"), this);
+    subtitle->setProperty("cardSub", true);
+    heading->addWidget(title);
+    heading->addStretch(1);
+    heading->addWidget(subtitle);
+    layout->addLayout(heading);
+
+    m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
     m_emptyLabel->setWordWrap(true);
+    m_emptyLabel->setProperty("muted", true);
     layout->addWidget(m_emptyLabel);
 
-    m_details = new QWidget(panel);
+    m_details = new QWidget(this);
     QVBoxLayout* detailsLayout = new QVBoxLayout(m_details);
     detailsLayout->setContentsMargins(0, 0, 0, 0);
     detailsLayout->setSpacing(6);
@@ -50,24 +61,27 @@ BatteryDock::BatteryDock(QWidget* parent) : QDockWidget(tr("Battery"), parent) {
     dropRow->addWidget(m_setLabel);
     detailsLayout->addLayout(dropRow);
 
+    QLabel* restLabel = new QLabel(tr("Rest"), m_details);
+    restLabel->setProperty("muted", true);
+    detailsLayout->addWidget(restLabel);
     m_slider = new QSlider(Qt::Horizontal, m_details);
     m_slider->setObjectName(QStringLiteral("BatteryVoltageSlider"));
     m_slider->setRange(kMinMv, kMaxMv);
     m_slider->setSingleStep(10);
     m_slider->setPageStep(100);
     m_slider->setValue(kDefaultMv);
-    m_slider->setTickPosition(QSlider::TicksBelow);
-    m_slider->setTickInterval(200);
     m_slider->setToolTip(tr("Cell rest voltage (3.00 to 4.20 V)."));
     detailsLayout->addWidget(m_slider);
 
     QHBoxLayout* presets = new QHBoxLayout();
     m_idleButton = new QPushButton(tr("Idle 40 mA"), m_details);
     m_idleButton->setObjectName(QStringLiteral("BatteryIdleButton"));
+    m_idleButton->setProperty("small", true);
     m_idleButton->setAutoDefault(false);
     m_idleButton->setToolTip(tr("Set the load to 40 mA, like the board at idle."));
     m_wifiButton = new QPushButton(tr("Wi-Fi TX 355 mA"), m_details);
     m_wifiButton->setObjectName(QStringLiteral("BatteryWifiTxButton"));
+    m_wifiButton->setProperty("small", true);
     m_wifiButton->setAutoDefault(false);
     m_wifiButton->setToolTip(tr("Set the load to 355 mA, like Wi-Fi transmit current."));
     presets->addWidget(m_idleButton);
@@ -84,8 +98,6 @@ BatteryDock::BatteryDock(QWidget* parent) : QDockWidget(tr("Battery"), parent) {
     m_loadSlider->setSingleStep(5);
     m_loadSlider->setPageStep(50);
     m_loadSlider->setValue(0);
-    m_loadSlider->setTickPosition(QSlider::TicksBelow);
-    m_loadSlider->setTickInterval(100);
     m_loadSlider->setToolTip(tr("Load current (0 to 400 mA)."));
     detailsLayout->addWidget(m_loadSlider);
 
@@ -105,6 +117,7 @@ BatteryDock::BatteryDock(QWidget* parent) : QDockWidget(tr("Battery"), parent) {
     detailsLayout->addLayout(resistanceRow);
 
     QLabel* samplesLabel = new QLabel(tr("Recent samples (battery / ADC)"), m_details);
+    samplesLabel->setProperty("muted", true);
     detailsLayout->addWidget(samplesLabel);
     m_samples = new QListWidget(m_details);
     m_samples->setMaximumHeight(110);
@@ -115,7 +128,6 @@ BatteryDock::BatteryDock(QWidget* parent) : QDockWidget(tr("Battery"), parent) {
 
     layout->addWidget(m_details);
     layout->addStretch(1);
-    setWidget(panel);
 
     const auto makeSendTimer = [this](auto send) {
         QTimer* timer = new QTimer(this);

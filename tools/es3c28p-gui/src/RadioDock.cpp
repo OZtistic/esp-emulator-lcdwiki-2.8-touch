@@ -1,24 +1,36 @@
 #include "RadioDock.hpp"
 
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QVBoxLayout>
 
-RadioDock::RadioDock(QWidget* parent) : QDockWidget(tr("Wi-Fi / Bluetooth"), parent) {
+RadioDock::RadioDock(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("RadioDock"));
-    setAllowedAreas(Qt::AllDockWidgetAreas);
-    setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+    setProperty("card", true);
+    setAttribute(Qt::WA_StyledBackground, true);
+    setMinimumWidth(240);
+    setMaximumWidth(292);
 
-    QWidget* panel = new QWidget(this);
-    panel->setMinimumWidth(210);
-    QVBoxLayout* layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(4, 4, 4, 4);
-    layout->setSpacing(4);
+    QVBoxLayout* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(13, 11, 13, 13);
+    layout->setSpacing(8);
 
-    m_emptyLabel = new QLabel(tr("Press Start to see Wi-Fi and Bluetooth state."), panel);
+    QHBoxLayout* heading = new QHBoxLayout();
+    QLabel* title = new QLabel(tr("Wi-Fi / Bluetooth"), this);
+    title->setProperty("cardTitle", true);
+    QLabel* subtitle = new QLabel(tr("ESP32-S3 radio"), this);
+    subtitle->setProperty("cardSub", true);
+    heading->addWidget(title);
+    heading->addStretch(1);
+    heading->addWidget(subtitle);
+    layout->addLayout(heading);
+
+    m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
     m_emptyLabel->setWordWrap(true);
+    m_emptyLabel->setProperty("muted", true);
     layout->addWidget(m_emptyLabel);
 
-    m_details = new QWidget(panel);
+    m_details = new QWidget(this);
     QVBoxLayout* detailsLayout = new QVBoxLayout(m_details);
     detailsLayout->setContentsMargins(0, 0, 0, 0);
     detailsLayout->setSpacing(4);
@@ -44,11 +56,11 @@ RadioDock::RadioDock(QWidget* parent) : QDockWidget(tr("Wi-Fi / Bluetooth"), par
     QLabel* note = new QLabel(
         tr("Wi-Fi comes from the Start output. BLE uses the firmware ELF."), m_details);
     note->setWordWrap(true);
+    note->setProperty("muted", true);
     detailsLayout->addWidget(note);
 
     layout->addWidget(m_details);
     layout->addStretch(1);
-    setWidget(panel);
     reset();
 }
 

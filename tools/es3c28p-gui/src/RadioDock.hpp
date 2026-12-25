@@ -1,14 +1,13 @@
 #pragma once
 
-#include <QDockWidget>
+#include <QWidget>
 
 #include "RadioState.hpp"
 
 class QLabel;
-class QWidget;
 
-// Wi-Fi SoftAP details and BLE backend and state.
-class RadioDock : public QDockWidget {
+// Wi-Fi / Bluetooth card: SoftAP details and BLE backend and state.
+class RadioDock : public QWidget {
     Q_OBJECT
 public:
     explicit RadioDock(QWidget* parent = nullptr);

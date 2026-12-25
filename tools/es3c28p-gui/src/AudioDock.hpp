@@ -1,16 +1,16 @@
 #pragma once
 
-#include <QDockWidget>
+#include <QWidget>
 
 #include "AudioState.hpp"
 
 class QLabel;
+class QProgressBar;
 class QPushButton;
 class QSpinBox;
-class QWidget;
 
-// ES8311 audio codec state, microphone mute control and test tone.
-class AudioDock : public QDockWidget {
+// Speaker card: ES8311 audio codec state, microphone mute control and test tone.
+class AudioDock : public QWidget {
     Q_OBJECT
 public:
     explicit AudioDock(QWidget* parent = nullptr);
@@ -27,6 +27,7 @@ signals:
 private:
     QLabel* m_stateLabel = nullptr;
     QLabel* m_levelLabel = nullptr;
+    QProgressBar* m_levelBar = nullptr;
     QLabel* m_volumeLabel = nullptr;
     QLabel* m_mutedLabel = nullptr;
     QLabel* m_amplifierLabel = nullptr;

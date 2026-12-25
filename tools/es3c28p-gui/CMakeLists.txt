@@ -18,7 +18,10 @@ set(ES3C28P_GUI_SOURCES
     src/LiveAudio.cpp
     src/LiveAudioRate.hpp
     src/WavHeader.hpp
-    src/LayoutPreset.hpp
+    src/Theme.hpp
+    src/Theme.cpp
+    src/WireOverlay.hpp
+    src/WireOverlay.cpp
     src/LogSave.hpp
     src/LogStyle.hpp
     src/Macros.hpp
