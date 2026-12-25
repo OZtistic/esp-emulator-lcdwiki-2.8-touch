@@ -21,8 +21,9 @@ Wi-Fi/Bluetooth), and a fixed dark web-like layout with wires.
   ```
 
 - WSL2 Debian with `esp-emu` v1.6.0. The default run folder is
-  `/home/agent/esp-emu-run/es3c28p` and holds `board.json`, the five `.wasm`
-  parts, `lcdwiki_es3c28p_demo.bin`, `lcdwiki_es3c28p_demo.elf`, and `card.img`.
+  `/home/agent/esp-emu-run/es3c28p`. Setup copies the base files `board.json`,
+  the five `.wasm` parts, and `card.img`. Start and Swap stage the selected
+  firmware as `firmware.bin` and optional `firmware.elf`.
 
 ## Build
 
@@ -64,9 +65,15 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
   replacement, malformed lines);
 - BLE controller settings (built-in, external TCP, external Linux adapter,
   default host and port) and backend labels;
-- Setup run file checklist (required files including the firmware ELF, default
-  and selected `card.img`, missing states) and the Start run folder check
-  script and output parsing;
+- Setup run file checklist (base files only: `board.json`, the five `.wasm`
+  parts, default and selected `card.img`, missing states), the Start run folder
+  check script and output parsing, and the active firmware run files
+  (`firmware.bin` and optional `firmware.elf`);
+- firmware library (built-in Demo and CoreMark, custom entries, duplicate name
+  suffixes, the 16-entry limit, ELF auto pairing in the `.bin` folder and its
+  `build/` folder, `Ready`, `No ELF`, and `Missing` status, settings save and
+  load, and the WSL staging script with temp copies, non-empty checks, atomic
+  rename, and removal of an old `firmware.elf`);
 - ping-priority flow over loopback with a fake control server: `part display
   input redraw` and the first render on connect, first ping after the first
   render reply, ping at an empty queue, deferred next render while the ping
@@ -79,7 +86,10 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 `es3c28p-gui-smoke.exe` runs a smoke test of the real window against fake
 control and UART servers and a fake emulator process. It triggers Start, Stop,
 and Attach, then checks the status text, action states, server connections,
-control commands, and settings. It also checks the fixed dark layout (no dock
+control commands, and settings. It also covers the Firmware dialog and the
+Demo -> CoreMark -> Demo swap flow, including the top bar firmware label,
+staged names, the optional ELF, and the attached and stopped swap limits. It
+also checks the fixed dark layout (no dock
   widgets, all cards visible, wire overlay with seven wires, top bar buttons and
   menus, card titles and subtitles, card collapse and expand with the chevron,
   card positions, console buttons, zoom and
@@ -94,21 +104,28 @@ them by hand: `build/Release/es3c28p-gui-tests.exe` and
 
 Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
 
-- **Start**: launches `esp-emu` in WSL with
-  `--uart-tcp 127.0.0.1:5555 --control-tcp 127.0.0.1:5556` and
-  `--elf lcdwiki_es3c28p_demo.elf`, then connects the control and UART
-  sockets. It adds `--ble-hci <backend>` only when Setup selects an external
-  BLE controller. The start script first runs
+- **Start**: stages the selected firmware in the WSL run folder as
+  `firmware.bin` and, when it has an ELF, `firmware.elf`, then launches
+  `esp-emu` in WSL with `--firmware firmware.bin`,
+  `--uart-tcp 127.0.0.1:5555 --control-tcp 127.0.0.1:5556`, and
+  `--elf firmware.elf` when the firmware has an ELF. It then connects the
+  control and UART sockets. It adds `--ble-hci <backend>` only when Setup
+  selects an external BLE controller. The start script first runs
   `command -v esp-emu`; if it is missing, the script prints an error and
   exits with code 127, and the state becomes Failed. The Linux process is
   named `es3c28p-gui-<app pid>` (with `exec -a`) so Stop only kills the
-  instance this app started. Before launch, Start checks the run folder in
-  WSL for each file in the Setup run file list, including `card.img`. If a
-  file is missing, it shows a plain message with an **Open Setup** button
-  instead of starting. The check stops after 30 s, to give a cold WSL start
-  time to finish. If the check fails, the dialog shows the exit code or
-  timeout, the decoded text from `wsl.exe`, and numbered steps to fix the WSL
-  distro or run folder in Setup.
+  instance this app started. The staging script copies both files to temp
+  names, checks that they are not empty, renames them to the stable names,
+  and removes an old `firmware.elf` when the selected firmware has no ELF.
+  Before launch, Start also checks the run folder in WSL for the base files
+  in the Setup list (`board.json`, the five `.wasm` files, and `card.img`)
+  and for the staged firmware files. If a file is missing, it shows a plain
+  message with an **Open Setup** button instead of starting. The check stops
+  after 30 s, to give a cold WSL start time to finish. If the check fails,
+  the dialog shows the exit code or timeout, the decoded text from `wsl.exe`,
+  and numbered steps to fix the WSL distro or run folder in Setup. If the
+  selected firmware files are missing or empty, Start shows a message with an
+  **Open Firmware** button and does not start.
 - **Stop**: disconnects the sockets and stops the process this app started.
   In attach mode it only disconnects. The WSL stop helper runs in the
   background: the window stays responsive and the top bar shows
@@ -126,14 +143,15 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   a `.img` file for the SD card; an empty Card image field uses
   `examples/boards/lcdwiki_es3c28p/card.img` in the repo. The dialog has two
   sections: **Connection** (WSL distro, run folder, card image, Bluetooth
-  settings) and **Run files**. The **Files to copy** list shows each required
-  run file (including `lcdwiki_es3c28p_demo.elf`) and `card.img` as found or
-  missing before any copy. Hover a row to see its path. A missing selected
-  card image is an error; a missing repo default card image is optional.
+  settings) and **Run files**. The **Files to copy** list shows the base run
+  files (`board.json`, the five `.wasm` parts, and `card.img`) as found or
+  missing before any copy. It does not copy firmware; Start and Swap stage the
+  selected firmware. Hover a row to see its path. A missing selected card
+  image is an error; a missing repo default card image is optional.
   **Check and copy files** is the one action button. It copies `board.json`,
-  the firmware `.bin` and `.elf`, the five part `.wasm` files, and the
-  selected card image (or the repo default when present) to the run folder as
-  `card.img`. It then checks that every copied file exists in the run folder,
+  the five part `.wasm` files, and the selected card image (or the repo
+  default when present) to the run folder as `card.img`. It then checks that
+  every copied file exists in the run folder,
   and runs `wsl.exe -d <distro> -- bash -lc "command -v esp-emu"`. It walks
   up from the exe location until it finds the repo root (the folder with
   `examples/boards/lcdwiki_es3c28p/board.json`). The copy and the esp-emu
@@ -145,6 +163,26 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   6 s. The copy step stops after 20 s and the esp-emu check after 15 s; a
   timeout or a failure shows in the status line. **Save** keeps the settings;
   **Cancel** discards them.
+- **Firmware: <name>**: the top bar button opens the **Firmware** dialog. The
+  built-in entries **ES3C28P Demo** and **CoreMark** use the firmware files
+  under `firmware/`.   **Load .bin...** adds a custom entry (up to 16) and uses the `.bin` base
+  name; duplicate names get ` (2)`, ` (3)`, and so on. Long names are shortened
+  with `...` in the top bar button, but the duplicate suffix stays visible.
+  Adding a file does not
+  change the active firmware; the new entry is selected in the list so you can
+  use it or swap to it. The ELF pair is optional and is found automatically in
+  the `.bin` folder as `<base>.elf`, then in `<base folder>/build/<base>.elf`.
+  For a custom entry, **Choose ELF...** sets or replaces the ELF, **Clear ELF**
+  runs it without an ELF, and **Remove** deletes the entry. The details box
+  shows the paths, sizes, and status (`Ready`, `No ELF`, or `Missing`). If
+  Start or Swap finds a missing ELF on a custom entry, the warning also has a
+  **Clear ELF** button. **Use selected** saves the choice for the next Start.
+  **Swap and restart** is enabled while a local emulator runs: it stops the
+  emulator, waits for the control and UART links to close, stages the selected
+  firmware, and starts it. In attached mode the dialog shows a note and Swap
+  is disabled; when the emulator is stopped, Swap is hidden and **Use
+  selected** changes the next Start firmware. The selection and custom
+  entries are saved in settings.
 - **Window close**: if the local emulator is running or stopping, the window
   ignores the close request, starts or waits for the background stop, and
   closes itself when the stop finishes. The window stays responsive while
@@ -184,10 +222,10 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   viewport are hidden. The left and right card columns scroll with the mouse
   wheel when expanded cards are taller than the stage, without visible scroll
   bars, so card content is not squeezed.
-- **Top bar**: **Start**, **Stop**, **Reset chip**, and **Restart + ready**
-  buttons; an **Emulator** menu with **Setup...**, **Attach...**, and **Always
-  on top**; and a **Test tools** menu with **EN low**, **EN high**, **Tap
-  center**, and **Battery 3.6 V**. **Reset chip** sends `reset` on the control
+- **Top bar**: **Start**, **Stop**, **Reset chip**, **Restart + ready**, and
+  **Firmware: <name>** buttons; an **Emulator** menu with **Setup...**,
+  **Attach...**, and **Always on top**; and a **Test tools** menu with
+  **EN low**, **EN high**, **Tap center**, and **Battery 3.6 V**. **Reset chip** sends `reset` on the control
   channel. **Restart + ready** sends `reset` and logs when the firmware prints
   `STAGE: ready` (15 s timeout). **EN low** sends `en low` (hold the chip in
   reset) and **EN high** sends `en high` (let it boot). **Tap center** sends
@@ -304,7 +342,8 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   the Start output line `WiFi SoftAP: <security> for SSID '<ssid>'`:
   `Wi-Fi: SoftAP`, the SSID, and the security text. It shows `Wi-Fi: -` until
   that line arrives. For BLE it shows the selected backend from Setup and
-  `BLE state: ELF passed` at Start. If the emulator prints a BLE log line,
+  `BLE state: ELF passed` at Start when the firmware has an ELF, or
+  `BLE state: No ELF` for bin-only firmware. If the emulator prints a BLE log line,
   the state changes to `N functions intercepted` or `No BLE symbols in
   firmware`. Start, Attach, Stop, or an emulator exit clears the radio details
   to `-`. A control disconnect keeps the radio details. Attach cannot read the
@@ -397,7 +436,7 @@ attached mode disconnected without stopping the external emulator. The
 unit checks still passed.
 
 After the setup, timeout, and redraw changes, I retested on the rebuilt app:
-Setup Check esp-emu found esp-emu and Copy run files copied the seven files
+Setup Check esp-emu found esp-emu and Copy run files copied the base files
 (no `card.img` in the repo). Start showed the first frame, decode time,
 first paint, and first ping with no redraw errors. A touch drag left no
 trail and the frame readout showed 15 rows. Attach showed a full 320-row
@@ -409,6 +448,17 @@ arrived. The unit checks still passed. The firmware headless check passed
 46 checks earlier. Idle CPU was measured at 15 ms later, then the poll was
 set back to 25 ms: see the idle CPU note above.
 
+After the firmware tool change, I retested the built app in the live window.
+Start ran the Demo firmware to `Stage: ready`. The Firmware dialog swapped to
+CoreMark: the UART log showed `COREMARK: result iterations=11000
+time_ms=12873 score=854.50 errors=0`, the screen showed `PASS`, and the WSL
+run folder staged `firmware.bin` (306112 bytes) and `firmware.elf` (4557932
+bytes). A second swap returned to ES3C28P Demo and reached `Stage: ready`, with
+staged `firmware.bin` (463360 bytes) and `firmware.elf` (6171368 bytes). The
+unit checks passed (671) and the smoke checks passed (803). After the code
+review, the unit checks passed (697) and the smoke checks passed (835). The
+live swap test above used the build before that review.
+
 ## WSL networking
 
 WSL2 is in mirrored networking mode here, so Windows reaches the ports
@@ -418,8 +468,9 @@ at a time; the app holds that client while connected.
 ## Settings
 
 Host, UART port, control port, WSL distro, run folder, card image path, BLE
-controller settings (mode, TCP host and port, adapter), and window geometry
-are saved with `QSettings` (organization
+controller settings (mode, TCP host and port, adapter), firmware selection,
+custom firmware entries (`firmware/customEntries`, `firmware/selectedId`), and
+window geometry are saved with `QSettings` (organization
 `OZtistic`, app `es3c28p-gui`). Only the attach dialog edits the ports now.
 
 ## Not in M1

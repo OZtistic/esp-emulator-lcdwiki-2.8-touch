@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QHostAddress>
 #include <QImage>
+#include <QSettings>
 #include <QObject>
 #include <QSize>
 #include <QString>
@@ -21,6 +22,7 @@
 #include "BatteryState.hpp"
 #include "EmuControlClient.hpp"
 #include "EmuProcessCommand.hpp"
+#include "FirmwareLibrary.hpp"
 #include "FrameStore.hpp"
 #include "LedState.hpp"
 #include "LiveAudioRate.hpp"
@@ -634,23 +636,30 @@ void testSetupRunFiles() {
     }
 
     QList<SetupFile> files = setupRunFiles(temp.path(), QString());
-    CHECK(files.size() == 9);
+    CHECK(files.size() == 7);
     CHECK(files.value(0).name == QStringLiteral("board.json"));
-    CHECK(files.value(1).name == QStringLiteral("lcdwiki_es3c28p_demo.bin"));
-    CHECK(files.value(2).name == QStringLiteral("lcdwiki_es3c28p_demo.elf"));
-    CHECK(files.value(2).path.endsWith(QStringLiteral("build/lcdwiki_es3c28p_demo.elf")));
-    CHECK(files.value(3).name == QStringLiteral("ili9341.wasm"));
-    CHECK(files.value(4).name == QStringLiteral("ft6336g.wasm"));
-    CHECK(files.value(5).name == QStringLiteral("es8311.wasm"));
-    CHECK(files.value(6).name == QStringLiteral("ws2812.wasm"));
-    CHECK(files.value(7).name == QStringLiteral("battery.wasm"));
-    CHECK(files.value(8).name == QStringLiteral("card.img"));
-    CHECK(files.value(8).isCard);
-    CHECK(!files.value(8).required);
-    CHECK(files.value(8).path.contains(QStringLiteral("lcdwiki_es3c28p")));
+    CHECK(files.value(1).name == QStringLiteral("ili9341.wasm"));
+    CHECK(files.value(2).name == QStringLiteral("ft6336g.wasm"));
+    CHECK(files.value(3).name == QStringLiteral("es8311.wasm"));
+    CHECK(files.value(4).name == QStringLiteral("ws2812.wasm"));
+    CHECK(files.value(5).name == QStringLiteral("battery.wasm"));
+    CHECK(files.value(6).name == QStringLiteral("card.img"));
+    CHECK(files.value(6).isCard);
+    CHECK(!files.value(6).required);
+    CHECK(files.value(6).path.contains(QStringLiteral("lcdwiki_es3c28p")));
     for (const SetupFile& file : files) {
         CHECK(!file.exists);
     }
+
+    const QList<SetupFile> bareFirmware = activeFirmwareRunFiles(false);
+    CHECK(bareFirmware.size() == 1);
+    CHECK(bareFirmware.value(0).name == QStringLiteral("firmware.bin"));
+    CHECK(bareFirmware.value(0).required);
+    const QList<SetupFile> elfFirmware = activeFirmwareRunFiles(true);
+    CHECK(elfFirmware.size() == 2);
+    CHECK(elfFirmware.value(0).name == QStringLiteral("firmware.bin"));
+    CHECK(elfFirmware.value(1).name == QStringLiteral("firmware.elf"));
+    CHECK(elfFirmware.value(1).required);
 
     const auto createFile = [](const QString& path) {
         QDir().mkpath(QFileInfo(path).absolutePath());
@@ -662,35 +671,242 @@ void testSetupRunFiles() {
         file.close();
         return true;
     };
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 6; ++i) {
         CHECK(createFile(files.value(i).path));
     }
     files = setupRunFiles(temp.path(), QString());
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 6; ++i) {
         CHECK(files.value(i).exists);
         CHECK(files.value(i).required);
     }
-    CHECK(!files.value(8).exists);
+    CHECK(!files.value(6).exists);
 
-    CHECK(createFile(files.value(8).path));
+    CHECK(createFile(files.value(6).path));
     files = setupRunFiles(temp.path(), QString());
-    CHECK(files.value(8).exists);
-    CHECK(!files.value(8).required);
+    CHECK(files.value(6).exists);
+    CHECK(!files.value(6).required);
 
     const QString customCard = temp.filePath(QStringLiteral("custom.img"));
     CHECK(createFile(customCard));
     files = setupRunFiles(temp.path(), customCard);
-    CHECK(files.size() == 9);
-    CHECK(files.value(8).path == customCard);
-    CHECK(files.value(8).exists);
-    CHECK(files.value(8).required);
-    CHECK(files.value(8).isCard);
+    CHECK(files.size() == 7);
+    CHECK(files.value(6).path == customCard);
+    CHECK(files.value(6).exists);
+    CHECK(files.value(6).required);
+    CHECK(files.value(6).isCard);
 
     const QString missingCard = temp.filePath(QStringLiteral("missing.img"));
     files = setupRunFiles(temp.path(), missingCard);
-    CHECK(files.value(8).path == missingCard);
-    CHECK(!files.value(8).exists);
-    CHECK(files.value(8).required);
+    CHECK(files.value(6).path == missingCard);
+    CHECK(!files.value(6).exists);
+    CHECK(files.value(6).required);
+}
+
+void testFirmwareLibrary() {
+    QTemporaryDir repo;
+    QTemporaryDir files;
+    CHECK(repo.isValid());
+    CHECK(files.isValid());
+    if (!repo.isValid() || !files.isValid()) {
+        return;
+    }
+    const auto createFile = [](const QString& path, const QByteArray& data = QByteArrayLiteral("x")) {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        file.write(data);
+        file.close();
+        return true;
+    };
+    QTemporaryDir emptyRepo;
+    CHECK(emptyRepo.isValid());
+    if (emptyRepo.isValid()) {
+        FirmwareLibrary emptyLibrary;
+        emptyLibrary.load(emptyRepo.path());
+        CHECK(emptyLibrary.entries().size() == 2);
+        CHECK(FirmwareLibrary::status(emptyLibrary.entries().value(0)) ==
+              FirmwareStatus::Missing);
+        CHECK(FirmwareLibrary::status(emptyLibrary.entries().value(1)) ==
+              FirmwareStatus::Missing);
+        CHECK(FirmwareLibrary::statusText(emptyLibrary.entries().value(0)) ==
+              QStringLiteral("Missing"));
+    }
+
+    // Long button names keep their trailing duplicate suffix visible.
+    CHECK(FirmwareLibrary::compactButtonName(QStringLiteral("coremark_es3c28p")) ==
+          QStringLiteral("coremark_es3c28p"));
+    CHECK(FirmwareLibrary::compactButtonName(QStringLiteral("coremark_es3c28p (2)")) ==
+          QStringLiteral("coremark_es... (2)"));
+    CHECK(FirmwareLibrary::compactButtonName(QStringLiteral("coremark_es3c28p (3)")) ==
+          QStringLiteral("coremark_es... (3)"));
+    CHECK(FirmwareLibrary::compactButtonName(QStringLiteral("coremark_es3c28p (10)")) ==
+          QStringLiteral("coremark_e... (10)"));
+    CHECK(FirmwareLibrary::compactButtonName(QStringLiteral("coremark_es3c28p_extra")) ==
+          QStringLiteral("coremark_es3c28..."));
+    CHECK(FirmwareLibrary::compactButtonName(QStringLiteral("Smoke Demo")) ==
+          QStringLiteral("Smoke Demo"));
+
+    const QString demoBin = repo.filePath(QStringLiteral(
+        "firmware/lcdwiki_es3c28p_demo/lcdwiki_es3c28p_demo.bin"));
+    const QString demoElf = repo.filePath(QStringLiteral(
+        "firmware/lcdwiki_es3c28p_demo/build/lcdwiki_es3c28p_demo.elf"));
+    const QString coreBin = repo.filePath(QStringLiteral(
+        "firmware/coremark_es3c28p/coremark_es3c28p.bin"));
+    const QString coreElf = repo.filePath(QStringLiteral(
+        "firmware/coremark_es3c28p/build/coremark_es3c28p.elf"));
+    CHECK(createFile(demoBin));
+    CHECK(createFile(demoElf));
+    CHECK(createFile(coreBin));
+    CHECK(createFile(coreElf));
+
+    FirmwareLibrary library;
+    library.load(repo.path());
+    CHECK(library.entries().size() == 2);
+    CHECK(library.entries().value(0).id == FirmwareLibrary::demoId());
+    CHECK(library.entries().value(0).name == QStringLiteral("ES3C28P Demo"));
+    CHECK(library.entries().value(0).builtin);
+    CHECK(library.entries().value(1).id == FirmwareLibrary::coremarkId());
+    CHECK(library.entries().value(1).name == QStringLiteral("CoreMark"));
+    CHECK(library.selectedId() == FirmwareLibrary::demoId());
+    CHECK(FirmwareLibrary::statusText(library.entries().value(0)) == QStringLiteral("Ready"));
+    CHECK(FirmwareLibrary::statusText(library.entries().value(1)) == QStringLiteral("Ready"));
+    CHECK(library.setSelectedId(FirmwareLibrary::coremarkId()));
+    CHECK(library.selectedEntry() && library.selectedEntry()->name == QStringLiteral("CoreMark"));
+    CHECK(!library.setSelectedId(QStringLiteral("no-such-entry")));
+    CHECK(!library.removeEntry(FirmwareLibrary::demoId()));
+
+    // ELF lookup finds the same folder first, then build/ next to the .bin.
+    const QString pairDir = files.filePath(QStringLiteral("pair"));
+    const QString pairBin = pairDir + QStringLiteral("/My Firmware.bin");
+    CHECK(createFile(pairBin));
+    CHECK(FirmwareLibrary::findMatchingElf(pairBin).isEmpty());
+    CHECK(createFile(pairDir + QStringLiteral("/build/My Firmware.elf")));
+    CHECK(FirmwareLibrary::findMatchingElf(pairBin) ==
+          QDir::cleanPath(pairDir + QStringLiteral("/build/My Firmware.elf")));
+    CHECK(createFile(pairDir + QStringLiteral("/My Firmware.elf")));
+    CHECK(FirmwareLibrary::findMatchingElf(pairBin) ==
+          QDir::cleanPath(pairDir + QStringLiteral("/My Firmware.elf")));
+
+    const QString customId = library.addCustomEntry(pairBin);
+    CHECK(!customId.isEmpty());
+    CHECK(library.customCount() == 1);
+    const FirmwareEntry* custom = library.find(customId);
+    CHECK(custom != nullptr);
+    if (custom) {
+        CHECK(custom->name == QStringLiteral("My Firmware"));
+        CHECK(!custom->builtin);
+        CHECK(custom->elfPath == QDir::cleanPath(pairDir + QStringLiteral("/My Firmware.elf")));
+        CHECK(FirmwareLibrary::status(*custom) == FirmwareStatus::Ready);
+        CHECK(!FirmwareLibrary::hasMissingElf(*custom));
+        CHECK(FirmwareLibrary::entryError(*custom).isEmpty());
+    }
+
+    const QString duplicateId = library.addCustomEntry(pairBin);
+    CHECK(!duplicateId.isEmpty());
+    const FirmwareEntry* duplicate = library.find(duplicateId);
+    CHECK(duplicate && duplicate->name == QStringLiteral("My Firmware (2)"));
+    CHECK(library.removeEntry(duplicateId));
+
+    // Bin-only entries are valid and remove any old staged ELF.
+    const QString bareBin = files.filePath(QStringLiteral("bare.bin"));
+    CHECK(createFile(bareBin));
+    const QString bareId = library.addCustomEntry(bareBin);
+    CHECK(!bareId.isEmpty());
+    const FirmwareEntry* bare = library.find(bareId);
+    CHECK(bare != nullptr);
+    if (bare) {
+        CHECK(FirmwareLibrary::status(*bare) == FirmwareStatus::NoElf);
+        CHECK(!FirmwareLibrary::hasMissingElf(*bare));
+        CHECK(FirmwareLibrary::entryError(*bare).isEmpty());
+        CHECK(FirmwareLibrary::statusText(*bare) == QStringLiteral("No ELF"));
+        const QString bareScript = FirmwareLibrary::stageScript(
+            QStringLiteral("/tmp/run's"), *bare);
+        CHECK(bareScript.contains(QStringLiteral("firmware.bin.tmp")));
+        CHECK(bareScript.contains(QStringLiteral("rm -f '/tmp/run'\\''s/firmware.elf.tmp' "
+                                                 "'/tmp/run'\\''s/firmware.elf'")));
+        CHECK(!bareScript.contains(QStringLiteral("firmware.elf.tmp'\n")));
+    }
+
+    // Missing files show Missing, and clearing an ELF returns to No ELF.
+    const QString missingBin = files.filePath(QStringLiteral("gone.bin"));
+    CHECK(createFile(missingBin));
+    const QString goneId = library.addCustomEntry(missingBin);
+    CHECK(!goneId.isEmpty());
+    QFile::remove(missingBin);
+    const FirmwareEntry* gone = library.find(goneId);
+    CHECK(gone != nullptr);
+    if (gone) {
+        CHECK(FirmwareLibrary::status(*gone) == FirmwareStatus::Missing);
+        CHECK(FirmwareLibrary::entryError(*gone).contains(QStringLiteral("missing or empty")));
+        CHECK(FirmwareLibrary::statusText(*gone) == QStringLiteral("Missing"));
+    }
+    CHECK(createFile(pairDir + QStringLiteral("/NoElf.bin")));
+    const QString noElfId = library.addCustomEntry(pairDir + QStringLiteral("/NoElf.bin"));
+    CHECK(!noElfId.isEmpty());
+    CHECK(library.setCustomElf(noElfId, pairDir + QStringLiteral("/missing.elf")));
+    const FirmwareEntry* missingElf = library.find(noElfId);
+    CHECK(missingElf && FirmwareLibrary::status(*missingElf) == FirmwareStatus::Missing);
+    CHECK(missingElf && FirmwareLibrary::hasMissingElf(*missingElf));
+    CHECK(library.setCustomElf(noElfId, QString()));
+    missingElf = library.find(noElfId);
+    CHECK(missingElf && FirmwareLibrary::status(*missingElf) == FirmwareStatus::NoElf);
+    CHECK(missingElf && !FirmwareLibrary::hasMissingElf(*missingElf));
+    CHECK(!library.setCustomElf(FirmwareLibrary::demoId(), pairBin));
+
+    // Staging copies to temp names, verifies size, then renames.
+    const FirmwareEntry* ready = library.find(customId);
+    CHECK(ready != nullptr);
+    if (ready) {
+        const QString script = FirmwareLibrary::stageScript(
+            QStringLiteral("/tmp/run's"), *ready);
+        CHECK(script.startsWith(QStringLiteral("set -e\n")));
+        CHECK(script.contains(QStringLiteral("mkdir -p '/tmp/run'\\''s'")));
+        CHECK(script.contains(QStringLiteral("firmware.bin.tmp")));
+        CHECK(script.contains(QStringLiteral("firmware.elf.tmp")));
+        CHECK(script.contains(QStringLiteral("wslpath -u")));
+        CHECK(script.contains(QStringLiteral("mv -f")));
+        CHECK(script.contains(QStringLiteral("test -s")));
+        CHECK(!script.contains(QStringLiteral("firmware staged")));
+    }
+
+    // Source paths with an apostrophe are shell quoted in the copy script.
+    const QString quoteBin = files.filePath(QStringLiteral("quote's dir/q.bin"));
+    CHECK(createFile(quoteBin));
+    const QString quoteId = library.addCustomEntry(quoteBin);
+    CHECK(!quoteId.isEmpty());
+    const FirmwareEntry* quoteEntry = library.find(quoteId);
+    CHECK(quoteEntry != nullptr);
+    if (quoteEntry) {
+        const QString script = FirmwareLibrary::stageScript(QStringLiteral("/tmp/run"),
+                                                            *quoteEntry);
+        QString quotedBin = QDir::cleanPath(quoteBin);
+        quotedBin.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+        CHECK(script.contains(quotedBin));
+    }
+
+    // The custom list is limited to 16 entries.
+    while (library.customCount() < FirmwareLibrary::kMaxCustomEntries) {
+        CHECK(!library.addCustomEntry(pairBin).isEmpty());
+    }
+    CHECK(library.customCount() == FirmwareLibrary::kMaxCustomEntries);
+    CHECK(library.addCustomEntry(bareBin).isEmpty());
+
+    // Selection and custom entries survive save and load.
+    CHECK(library.setSelectedId(customId));
+    library.save();
+    FirmwareLibrary reloaded;
+    reloaded.load(repo.path());
+    CHECK(reloaded.entries().size() == 2 + reloaded.customCount());
+    CHECK(reloaded.find(customId) != nullptr);
+    CHECK(reloaded.selectedId() == customId);
+    CHECK(reloaded.find(customId) &&
+          reloaded.find(customId)->binPath == QDir::cleanPath(pairBin));
+    CHECK(reloaded.removeEntry(customId));
+    CHECK(reloaded.selectedId() == FirmwareLibrary::demoId());
+    CHECK(!reloaded.find(customId));
+    CHECK(reloaded.addCustomEntry(files.filePath(QStringLiteral("missing.bin"))).isEmpty());
 }
 
 void testBleSettings() {
@@ -901,18 +1117,25 @@ void testProcessCommands() {
                        "command -v esp-emu >/dev/null 2>&1 || "
                        "{ echo 'esp-emu not found in WSL; use Setup to check it' >&2; exit 127; }; "
                        "cd '/home/agent/esp-emu-run/es3c28p' && exec -a es3c28p-gui-4242 "
-                       "esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin "
-                       "--elf lcdwiki_es3c28p_demo.elf "
+                       "esp-emu --chip esp32s3 --firmware firmware.bin "
+                       "--elf firmware.elf "
                        "--psram-size 8M --cosim-board board.json "
                        "--uart-tcp 127.0.0.1:5555 --control-tcp 127.0.0.1:5556 "
                        "--part-wav 'codec=/mnt/c/Users/Test User/AppData/Local/Temp/"
                        "es3c28p-gui-audio-4242.wav'"));
 
+    const QString noElfStart = EmuProcessCommand::startScript(
+        tag, QStringLiteral("/home/agent/esp-emu-run/es3c28p"), 5555, 5556, QString(),
+        QString(), false);
+    CHECK(noElfStart.contains(QStringLiteral(
+        "--firmware firmware.bin --psram-size 8M --cosim-board board.json")));
+    CHECK(!noElfStart.contains(QStringLiteral("--elf")));
+
     const QString externalStart = EmuProcessCommand::startScript(
         tag, QStringLiteral("/home/agent/esp-emu-run/es3c28p"), 5555, 5556,
         QString(), QStringLiteral("tcp:127.0.0.1:9544"));
     CHECK(externalStart.contains(
-        QStringLiteral("--elf lcdwiki_es3c28p_demo.elf --psram-size 8M")));
+        QStringLiteral("--elf firmware.elf --psram-size 8M")));
     CHECK(externalStart.endsWith(
         QStringLiteral("--control-tcp 127.0.0.1:5556 --ble-hci 'tcp:127.0.0.1:9544'")));
 
@@ -1029,7 +1252,16 @@ void testLogStyle() {
 } // namespace
 
 int main(int argc, char** argv) {
+    QTemporaryDir settingsDir;
+    if (!settingsDir.isValid()) {
+        std::fprintf(stderr, "es3c28p-gui-tests: settings temp folder failed\n");
+        return 1;
+    }
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
     QCoreApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("OZtistic"));
+    QCoreApplication::setApplicationName(QStringLiteral("es3c28p-gui-tests"));
     testFramebufferParsing();
     testAdaptivePolling();
     testBatteryStateParsing();
@@ -1041,6 +1273,7 @@ int main(int argc, char** argv) {
     testSdCardStateParsing();
     testSdCardCorruptRootGuard();
     testSetupRunFiles();
+    testFirmwareLibrary();
     testBleSettings();
     testRunFolderCheck();
     testPingPriority();

@@ -11,7 +11,7 @@ QString tagForPid(qint64 pid);
 
 QString startScript(const QString& tag, const QString& runFolder, quint16 uartPort,
                     quint16 controlPort, const QString& audioWavPath,
-                    const QString& bleHciBackend = QString());
+                    const QString& bleHciBackend = QString(), bool hasElf = true);
 
 // Convert a Windows path to the WSL /mnt/<drive> path form.
 QString wslPath(const QString& windowsPath);

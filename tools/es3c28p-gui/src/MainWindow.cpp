@@ -58,6 +58,7 @@
 #include "RunFiles.hpp"
 #include "SdCardDock.hpp"
 #include "DisplayCanvas.hpp"
+#include "FirmwareDialog.hpp"
 #include "EmuControlClient.hpp"
 #include "EmuProcess.hpp"
 #include "EmuProcessCommand.hpp"
@@ -94,6 +95,7 @@ MainWindow::MainWindow(EmuProcess* process, QWidget* parent)
         process->setParent(this);
     }
     m_settings.load();
+    m_firmware.load(findRepoRoot());
     setupUi();
     m_liveAudio = new LiveAudioSink(this);
     connect(m_liveAudio, &LiveAudioSink::logMessage, this,
@@ -171,6 +173,8 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    m_swapPending = false;
+    m_swapStartPending = false;
     cancelRunFolderCheck();
     if (m_startTimer) {
         m_startTimer->stop();
@@ -208,7 +212,10 @@ void MainWindow::setupUi() {
     m_stopAction->setToolTip(tr("Stop the local emulator and disconnect."));
     m_setupAction = new QAction(tr("Setup..."), this);
     m_setupAction->setObjectName(QStringLiteral("SetupAction"));
-    m_setupAction->setToolTip(tr("Edit the WSL connection, card image, and files to copy."));
+    m_setupAction->setToolTip(tr("Edit the WSL connection, card image, and base run files."));
+    m_firmwareAction = new QAction(tr("Firmware"), this);
+    m_firmwareAction->setObjectName(QStringLiteral("FirmwareAction"));
+    m_firmwareAction->setToolTip(tr("Load, select, or swap firmware."));
     m_attachAction = new QAction(tr("Attach..."), this);
     m_attachAction->setObjectName(QStringLiteral("AttachAction"));
     m_attachAction->setToolTip(tr("Connect to an emulator that is already running."));
@@ -279,6 +286,7 @@ void MainWindow::setupUi() {
     topRow->addWidget(makeToolButton(m_stopAction, QStringLiteral("StopButton")));
     topRow->addWidget(makeToolButton(m_resetAction, QStringLiteral("ResetChipButton")));
     topRow->addWidget(makeToolButton(m_macroResetAction, QStringLiteral("RestartReadyButton")));
+    topRow->addWidget(makeToolButton(m_firmwareAction, QStringLiteral("FirmwareButton")));
 
     QToolButton* emulatorButton = new QToolButton(topBar);
     emulatorButton->setObjectName(QStringLiteral("EmulatorMenuButton"));
@@ -599,6 +607,7 @@ void MainWindow::setupUi() {
     connect(m_stopAction, &QAction::triggered, this, &MainWindow::onStopClicked);
     connect(m_attachAction, &QAction::triggered, this, &MainWindow::onAttachClicked);
     connect(m_setupAction, &QAction::triggered, this, &MainWindow::onSetupClicked);
+    connect(m_firmwareAction, &QAction::triggered, this, &MainWindow::onFirmwareClicked);
     connect(m_resetAction, &QAction::triggered, this, &MainWindow::onResetClicked);
     connect(m_enLowAction, &QAction::triggered, this, &MainWindow::onEnLowClicked);
     connect(m_enHighAction, &QAction::triggered, this, &MainWindow::onEnHighClicked);
@@ -624,6 +633,7 @@ void MainWindow::setupUi() {
 
     resize(1120, 860);
     setMinimumSize(1000, 640);
+    updateFirmwareLabel();
 }
 
 void MainWindow::restoreWindowLayout() {
@@ -741,12 +751,14 @@ void MainWindow::updateActions() {
     const bool active = processRunning();
     const bool stopping = m_process && m_process->isStopping();
     const bool checking = m_startCheckProcess != nullptr;
+    const bool swapping = m_swapPending || m_swapStartPending;
     const bool idle = !active && !m_controlConnected && !m_uartConnected && !m_attachedMode;
-    m_startAction->setEnabled(idle && !stopping && !checking);
+    m_startAction->setEnabled(idle && !stopping && !checking && !swapping);
     m_stopAction->setEnabled((active && !stopping) || m_controlConnected ||
                              m_uartConnected || m_attachedMode || checking);
     m_attachAction->setEnabled(!checking);
     m_setupAction->setEnabled(idle && !stopping && !checking);
+    m_firmwareAction->setEnabled(!stopping && !checking && !swapping);
     m_resetAction->setEnabled(m_controlConnected);
     m_enLowAction->setEnabled(m_controlConnected);
     m_enHighAction->setEnabled(m_controlConnected);
@@ -881,10 +893,11 @@ void MainWindow::clearBatteryWire(bool suppressReadback) {
     }
 }
 
-void MainWindow::startEmulator() {
+void MainWindow::startEmulator(bool hasElf) {
     m_attachedMode = false;
     clearRunState();
-    m_radioDock->setBleLaunchState(m_settings.bleBackendLabel(), tr("ELF passed"));
+    m_radioDock->setBleLaunchState(m_settings.bleBackendLabel(),
+                                   hasElf ? tr("ELF passed") : tr("No ELF"));
     m_audioWavPath = QDir(QDir::tempPath())
                          .filePath(QStringLiteral("es3c28p-gui-audio-%1.wav")
                                        .arg(QCoreApplication::applicationPid()));
@@ -895,8 +908,145 @@ void MainWindow::startEmulator() {
     setState(SessionState::Starting);
     m_startTimer->start(15000);
     m_process->start(m_settings.wslDistro, m_settings.runFolder, m_settings.uartPort,
-                     m_settings.controlPort, m_audioWavPath, m_settings.bleHciBackend());
+                     m_settings.controlPort, m_audioWavPath, m_settings.bleHciBackend(), hasElf);
     connectClients(QStringLiteral("127.0.0.1"), m_settings.uartPort, m_settings.controlPort);
+}
+
+void MainWindow::updateFirmwareLabel() {
+    const FirmwareEntry* entry = m_firmware.selectedEntry();
+    const QString fullName = entry ? entry->name : tr("None");
+    if (m_firmwareAction) {
+        m_firmwareAction->setText(
+            tr("Firmware: %1").arg(FirmwareLibrary::compactButtonName(fullName)));
+        m_firmwareAction->setToolTip(
+            tr("Selected firmware: %1. Open to load, select, or swap firmware.").arg(fullName));
+    }
+}
+
+bool MainWindow::validateSelectedFirmware() {
+    const FirmwareEntry* entry = m_firmware.selectedEntry();
+    if (!entry) {
+        showFirmwareMessage(tr("No firmware is selected. Open Firmware to load a .bin file."));
+        return false;
+    }
+    const QString error = FirmwareLibrary::entryError(*entry);
+    if (!error.isEmpty()) {
+        const QString entryId = entry->id;
+        const QString entryName = entry->name;
+        const bool canClearElf = !entry->builtin && FirmwareLibrary::hasMissingElf(*entry);
+        QString message = tr("The selected firmware cannot be used:\n%1").arg(error);
+        if (canClearElf) {
+            message += tr("\n\nUse Clear ELF to run it without an ELF file.");
+        }
+        if (showFirmwareMessage(message, canClearElf) &&
+            m_firmware.setCustomElf(entryId, QString())) {
+            m_firmware.save();
+            updateFirmwareLabel();
+            appendLogLine(tr("[gui] ELF cleared: %1").arg(entryName), true);
+        }
+        return false;
+    }
+    return true;
+}
+
+bool MainWindow::showFirmwareMessage(const QString& message, bool offerClearElf) {
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(tr("Firmware"));
+    box.setTextFormat(Qt::PlainText);
+    box.setText(message);
+    QPushButton* firmwareButton = box.addButton(tr("Open Firmware"), QMessageBox::AcceptRole);
+    QPushButton* clearButton = nullptr;
+    if (offerClearElf) {
+        clearButton = box.addButton(tr("Clear ELF"), QMessageBox::ActionRole);
+    }
+    box.addButton(QMessageBox::Close);
+    box.exec();
+    if (box.clickedButton() == firmwareButton) {
+        onFirmwareClicked();
+        return false;
+    }
+    return clearButton && box.clickedButton() == clearButton;
+}
+
+bool MainWindow::selectFirmware(const QString& id) {
+    if (!m_firmware.setSelectedId(id)) {
+        return false;
+    }
+    m_firmware.save();
+    updateFirmwareLabel();
+    return true;
+}
+
+void MainWindow::onFirmwareClicked() {
+    const bool localRunning = m_process && m_process->isRunning() && !m_attachedMode &&
+                              !m_process->isStopping() && !m_startCheckProcess &&
+                              m_state != SessionState::Starting &&
+                              m_state != SessionState::Stopping;
+    FirmwareDialog dialog(m_firmware, localRunning, m_attachedMode, this);
+    const int result = dialog.exec();
+    updateFirmwareLabel();
+    updateActions();
+    if (result != QDialog::Accepted) {
+        return;
+    }
+    if (dialog.action() == FirmwareDialog::Action::UseSelected) {
+        const FirmwareEntry* entry = m_firmware.selectedEntry();
+        appendLogLine(tr("[gui] firmware selected: %1")
+                          .arg(entry ? entry->name : QStringLiteral("-")),
+                      true);
+    } else if (dialog.action() == FirmwareDialog::Action::SwapRestart) {
+        startFirmwareSwap();
+    }
+}
+
+void MainWindow::startFirmwareSwap() {
+    if (m_attachedMode || !m_process || !m_process->isRunning() || m_process->isStopping() ||
+        m_startCheckProcess || m_swapPending) {
+        return;
+    }
+    if (!validateSelectedFirmware()) {
+        return;
+    }
+    const FirmwareEntry* entry = m_firmware.selectedEntry();
+    const QString name = entry ? entry->name : QStringLiteral("-");
+    const QMessageBox::StandardButton answer = QMessageBox::question(
+        this, tr("Swap firmware"), tr("Stop the emulator and start %1?").arg(name),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) {
+        appendLogLine(tr("[gui] firmware swap cancelled; selection used on next Start"),
+                      true);
+        return;
+    }
+    swapFirmwareNow();
+}
+
+void MainWindow::swapFirmwareNow() {
+    if (m_attachedMode || !m_process || !m_process->isRunning() || m_process->isStopping() ||
+        m_startCheckProcess || m_swapPending || m_swapStartPending) {
+        return;
+    }
+    if (!validateSelectedFirmware()) {
+        return;
+    }
+    const FirmwareEntry* entry = m_firmware.selectedEntry();
+    appendLogLine(
+        tr("[gui] swapping firmware: %1").arg(entry ? entry->name : QStringLiteral("-")),
+        true);
+    m_swapPending = true;
+    onStopClicked();
+}
+
+void MainWindow::tryStartPendingSwap() {
+    if (!m_swapStartPending || m_closing) {
+        return;
+    }
+    if (processRunning() || m_controlConnected || m_uartConnected || m_attachedMode ||
+        m_startCheckProcess) {
+        return;
+    }
+    m_swapStartPending = false;
+    onStartClicked();
 }
 
 void MainWindow::onStartClicked() {
@@ -904,6 +1054,12 @@ void MainWindow::onStartClicked() {
         m_startCheckProcess) {
         return;
     }
+    if (!validateSelectedFirmware()) {
+        return;
+    }
+    const FirmwareEntry* selected = m_firmware.selectedEntry();
+    const bool hasElf = selected && !selected->elfPath.trimmed().isEmpty();
+    const QString selectedName = selected ? selected->name : QString();
     const QString distro = m_settings.wslDistro.trimmed();
     const QString runFolder = m_settings.runFolder.trimmed();
     if (distro.isEmpty() || runFolder.isEmpty()) {
@@ -911,15 +1067,17 @@ void MainWindow::onStartClicked() {
         return;
     }
     if (!m_process->needsRunFolderCheck()) {
-        startEmulator();
+        startEmulator(hasElf);
         return;
     }
-    const QList<SetupFile> files = setupRunFiles(findRepoRoot(), m_settings.cardImage);
-    const QString script = runFolderCheckScript(runFolder, files);
+    QList<SetupFile> files = setupRunFiles(findRepoRoot(), m_settings.cardImage);
+    files += activeFirmwareRunFiles(hasElf);
+    QString script = FirmwareLibrary::stageScript(runFolder, *selected);
+    script += QLatin1Char('\n') + runFolderCheckScript(runFolder, files);
     QProcess* probe = new QProcess(this);
     m_startCheckProcess = probe;
     connect(probe, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, probe](int exitCode, QProcess::ExitStatus exitStatus) {
+            [this, probe, hasElf, selectedName](int exitCode, QProcess::ExitStatus exitStatus) {
                 if (m_startCheckProcess != probe) {
                     return;
                 }
@@ -953,11 +1111,12 @@ void MainWindow::onStartClicked() {
                 if (!missing.isEmpty()) {
                     showRunFilesMessage(
                         tr("The run folder is missing these files:\n%1\n\n"
-                           "Use Setup to copy the files.")
+                           "Use Setup to copy the base files, then try Start again.")
                             .arg(missing.join(QLatin1Char('\n'))));
                     return;
                 }
-                startEmulator();
+                appendLogLine(QStringLiteral("[gui] firmware staged: %1").arg(selectedName), true);
+                startEmulator(hasElf);
             });
     connect(probe, &QProcess::errorOccurred, this,
             [this, probe](QProcess::ProcessError error) {
@@ -1642,6 +1801,7 @@ void MainWindow::onControlConnected(bool connected) {
         updateConnectionLabel();
         updateActions();
     }
+    tryStartPendingSwap();
 }
 
 void MainWindow::onControlStatus(const QString& text) {
@@ -1890,6 +2050,7 @@ void MainWindow::onUartConnected(bool connected) {
     }
     updateConnectionLabel();
     updateActions();
+    tryStartPendingSwap();
 }
 
 void MainWindow::onUartLine(const QString& line) {
@@ -1951,6 +2112,11 @@ void MainWindow::onEmuStopping(bool stopping) {
             setState(SessionState::Stopping);
         }
     } else {
+        const bool startSwap = m_swapPending && !m_closing;
+        m_swapPending = false;
+        if (startSwap) {
+            m_swapStartPending = true;
+        }
         if (m_state == SessionState::Stopping) {
             setState(SessionState::Stopped);
         } else {
@@ -1958,6 +2124,7 @@ void MainWindow::onEmuStopping(bool stopping) {
             updateActions();
         }
         maybeFinishClose();
+        tryStartPendingSwap();
     }
 }
 

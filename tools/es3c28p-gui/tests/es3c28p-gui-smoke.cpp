@@ -8,12 +8,15 @@
 #include <QDockWidget>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
 #include <QHostAddress>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMetaType>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
@@ -43,6 +46,8 @@
 #include "CollapsibleCard.hpp"
 #include "DisplayCanvas.hpp"
 #include "EmuProcess.hpp"
+#include "FirmwareDialog.hpp"
+#include "FirmwareLibrary.hpp"
 #include "FrameStore.hpp"
 #include "MainWindow.hpp"
 #include "WireOverlay.hpp"
@@ -95,10 +100,11 @@ public:
     quint16 lastControlPort = 0;
     QString lastAudioWavPath;
     QString lastBleHciBackend;
+    bool lastHasElf = false;
 
     void start(const QString& distro, const QString& runFolder, quint16 uartPort,
                quint16 controlPort, const QString& audioWavPath,
-               const QString& bleHciBackend) override {
+               const QString& bleHciBackend, bool hasElf) override {
         ++startCount;
         lastDistro = distro;
         lastRunFolder = runFolder;
@@ -106,6 +112,7 @@ public:
         lastControlPort = controlPort;
         lastAudioWavPath = audioWavPath;
         lastBleHciBackend = bleHciBackend;
+        lastHasElf = hasElf;
         QFile wavFile(audioWavPath);
         if (wavFile.open(QIODevice::WriteOnly)) {
             wavFile.close();
@@ -334,6 +341,37 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "es3c28p-gui-smoke: settings temp folder failed\n");
         return 1;
     }
+    QTemporaryDir firmwareDir;
+    if (!firmwareDir.isValid()) {
+        std::fprintf(stderr, "es3c28p-gui-smoke: firmware temp folder failed\n");
+        return 1;
+    }
+    const auto makeFirmwareFile = [](const QString& path) {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        file.write(QByteArrayLiteral("firmware"));
+        file.close();
+        return true;
+    };
+    const QString smokeDemoBin = firmwareDir.filePath(QStringLiteral("smoke-demo.bin"));
+    const QString smokeDemoElf = firmwareDir.filePath(QStringLiteral("smoke-demo.elf"));
+    const QString smokeCoreBin = firmwareDir.filePath(QStringLiteral("smoke-coremark.bin"));
+    const QString smokeCoreElf = firmwareDir.filePath(QStringLiteral("smoke-coremark.elf"));
+    const QString smokeBareBin = firmwareDir.filePath(QStringLiteral("smoke-bare.bin"));
+    const QString smokeMissingBin = firmwareDir.filePath(QStringLiteral("missing-smoke.bin"));
+    const QString smokeMissingElfBin =
+        firmwareDir.filePath(QStringLiteral("missing-smoke-elf.bin"));
+    const QString smokeMissingElf =
+        firmwareDir.filePath(QStringLiteral("missing-smoke-elf.elf"));
+    if (!makeFirmwareFile(smokeDemoBin) || !makeFirmwareFile(smokeDemoElf) ||
+        !makeFirmwareFile(smokeCoreBin) || !makeFirmwareFile(smokeCoreElf) ||
+        !makeFirmwareFile(smokeBareBin) || !makeFirmwareFile(smokeMissingElfBin)) {
+        std::fprintf(stderr, "es3c28p-gui-smoke: firmware temp files failed\n");
+        return 1;
+    }
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
 
@@ -363,6 +401,52 @@ int main(int argc, char** argv) {
         store.setValue(QStringLiteral("connection/controlPort"), startControl.port());
         store.setValue(QStringLiteral("emulator/wslDistro"), QStringLiteral("SmokeDistro"));
         store.setValue(QStringLiteral("emulator/runFolder"), QStringLiteral("/smoke/run"));
+        store.remove(QStringLiteral("firmware/customEntries"));
+        store.beginWriteArray(QStringLiteral("firmware/customEntries"), 8);
+        store.setArrayIndex(0);
+        store.setValue(QStringLiteral("id"), QStringLiteral("custom-smoke-demo"));
+        store.setValue(QStringLiteral("name"), QStringLiteral("Smoke Demo"));
+        store.setValue(QStringLiteral("binPath"), smokeDemoBin);
+        store.setValue(QStringLiteral("elfPath"), smokeDemoElf);
+        store.setArrayIndex(1);
+        store.setValue(QStringLiteral("id"), QStringLiteral("custom-smoke-coremark"));
+        store.setValue(QStringLiteral("name"), QStringLiteral("Smoke CoreMark"));
+        store.setValue(QStringLiteral("binPath"), smokeCoreBin);
+        store.setValue(QStringLiteral("elfPath"), smokeCoreElf);
+        store.setArrayIndex(2);
+        store.setValue(QStringLiteral("id"), QStringLiteral("custom-smoke-bare"));
+        store.setValue(QStringLiteral("name"), QStringLiteral("Smoke Bare"));
+        store.setValue(QStringLiteral("binPath"), smokeBareBin);
+        store.setValue(QStringLiteral("elfPath"), QString());
+        store.setArrayIndex(3);
+        store.setValue(QStringLiteral("id"), QStringLiteral("custom-smoke-missing"));
+        store.setValue(QStringLiteral("name"), QStringLiteral("Smoke Missing"));
+        store.setValue(QStringLiteral("binPath"), smokeMissingBin);
+        store.setValue(QStringLiteral("elfPath"), QString());
+        store.setArrayIndex(4);
+        store.setValue(QStringLiteral("id"), QStringLiteral("custom-smoke-missing-elf"));
+        store.setValue(QStringLiteral("name"), QStringLiteral("Smoke Missing ELF"));
+        store.setValue(QStringLiteral("binPath"), smokeMissingElfBin);
+        store.setValue(QStringLiteral("elfPath"), smokeMissingElf);
+        store.setArrayIndex(5);
+        store.setValue(QStringLiteral("id"),
+                       QStringLiteral("custom-smoke-dialog-missing-elf"));
+        store.setValue(QStringLiteral("name"), QStringLiteral("Smoke Dialog Missing ELF"));
+        store.setValue(QStringLiteral("binPath"), smokeBareBin);
+        store.setValue(QStringLiteral("elfPath"), smokeMissingElf);
+        store.setArrayIndex(6);
+        store.setValue(QStringLiteral("id"), QStringLiteral("custom-smoke-long-name"));
+        store.setValue(QStringLiteral("name"), QStringLiteral("coremark_es3c28p"));
+        store.setValue(QStringLiteral("binPath"), smokeBareBin);
+        store.setValue(QStringLiteral("elfPath"), QString());
+        store.setArrayIndex(7);
+        store.setValue(QStringLiteral("id"), QStringLiteral("custom-smoke-long-dup"));
+        store.setValue(QStringLiteral("name"), QStringLiteral("coremark_es3c28p (2)"));
+        store.setValue(QStringLiteral("binPath"), smokeBareBin);
+        store.setValue(QStringLiteral("elfPath"), QString());
+        store.endArray();
+        store.setValue(QStringLiteral("firmware/selectedId"),
+                       QStringLiteral("custom-smoke-demo"));
         store.sync();
     }
 
@@ -432,6 +516,25 @@ int main(int argc, char** argv) {
         QLabel* label = card->findChild<QLabel*>(QStringLiteral("CardSummary"));
         return label ? label->toolTip() : QString();
     };
+    const auto clickNextMessageButton = [](const QString& text) {
+        QTimer* timer = new QTimer();
+        timer->setInterval(10);
+        QObject::connect(timer, &QTimer::timeout, timer, [timer, text]() {
+            QMessageBox* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box) {
+                return;
+            }
+            for (QAbstractButton* button : box->buttons()) {
+                if (button->text() == text) {
+                    timer->stop();
+                    timer->deleteLater();
+                    button->click();
+                    return;
+                }
+            }
+        });
+        timer->start();
+    };
     QAction* onTopAction = window.findChild<QAction*>(QStringLiteral("AlwaysOnTopAction"));
     QAction* macroResetAction =
         window.findChild<QAction*>(QStringLiteral("MacroResetReadyAction"));
@@ -441,6 +544,9 @@ int main(int argc, char** argv) {
         window.findChild<QAction*>(QStringLiteral("MacroBatteryAction"));
     QAction* setupAction = window.findChild<QAction*>(QStringLiteral("SetupAction"));
     QAction* attachAction = window.findChild<QAction*>(QStringLiteral("AttachAction"));
+    QAction* firmwareAction = window.findChild<QAction*>(QStringLiteral("FirmwareAction"));
+    QToolButton* firmwareButton =
+        window.findChild<QToolButton*>(QStringLiteral("FirmwareButton"));
     QAction* enLowAction = window.findChild<QAction*>(QStringLiteral("EnLowAction"));
     QAction* enHighAction = window.findChild<QAction*>(QStringLiteral("EnHighAction"));
     QPlainTextEdit* logEdit = window.findChild<QPlainTextEdit*>(QStringLiteral("UartLog"));
@@ -469,6 +575,8 @@ int main(int argc, char** argv) {
     CHECK(macroBatteryAction != nullptr);
     CHECK(setupAction != nullptr);
     CHECK(attachAction != nullptr);
+    CHECK(firmwareAction != nullptr);
+    CHECK(firmwareButton != nullptr);
     CHECK(enLowAction != nullptr);
     CHECK(enHighAction != nullptr);
     CHECK(logEdit != nullptr);
@@ -488,7 +596,8 @@ int main(int argc, char** argv) {
     CHECK(emulatorMenu != nullptr);
     CHECK(wires != nullptr);
     if (!onTopAction || !macroResetAction || !macroTapAction || !macroBatteryAction ||
-        !setupAction || !attachAction || !enLowAction || !enHighAction || !logEdit ||
+        !setupAction || !attachAction || !firmwareAction || !firmwareButton ||
+        !enLowAction || !enHighAction || !logEdit ||
         !saveLogButton || !clearLogButton || !pauseLogButton || !wrapLogButton ||
         !landscapeButton || !zoomFitButton || !zoomOneButton || !zoomTwoButton ||
         !startButton || !stopButton || !resetChipButton || !restartReadyButton ||
@@ -499,6 +608,16 @@ int main(int argc, char** argv) {
     CHECK(wires->wireCount() == 7);
     CHECK(startButton->defaultAction() == startAction);
     CHECK(stopButton->defaultAction() == stopAction);
+    CHECK(firmwareButton->defaultAction() == firmwareAction);
+    CHECK(!firmwareButton->toolTip().isEmpty());
+    CHECK(firmwareAction->text() == QStringLiteral("Firmware: Smoke Demo"));
+    CHECK(window.selectFirmware(QStringLiteral("custom-smoke-long-name")));
+    CHECK(firmwareAction->text() == QStringLiteral("Firmware: coremark_es3c28p"));
+    CHECK(window.selectFirmware(QStringLiteral("custom-smoke-long-dup")));
+    CHECK(firmwareAction->text() == QStringLiteral("Firmware: coremark_es... (2)"));
+    CHECK(firmwareButton->toolTip().contains(QStringLiteral("coremark_es3c28p (2)")));
+    CHECK(window.selectFirmware(QStringLiteral("custom-smoke-demo")));
+    CHECK(firmwareAction->text() == QStringLiteral("Firmware: Smoke Demo"));
     CHECK(resetChipButton->defaultAction() ==
           window.findChild<QAction*>(QStringLiteral("ResetChipAction")));
     CHECK(restartReadyButton->defaultAction() == macroResetAction);
@@ -627,6 +746,7 @@ int main(int argc, char** argv) {
     CHECK(fakeProcess->lastControlPort == startControl.port());
     CHECK(fakeProcess->lastAudioWavPath.endsWith(QStringLiteral(".wav")));
     CHECK(fakeProcess->lastBleHciBackend.isEmpty());
+    CHECK(fakeProcess->lastHasElf);
     CHECK(waitUntil([&] {
         return startControl.connections >= 1 && startUart.connections >= 1 &&
                startControl.hasCommand(QStringLiteral("part display input redraw")) &&
@@ -1905,9 +2025,186 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Firmware swap while running: missing files block, missing ELF can be
+    // cleared, a bin-only entry starts without ELF, and valid swaps work.
+    {
+        CHECK(window.selectFirmware(QStringLiteral("custom-smoke-coremark")));
+        CHECK(firmwareAction->text() == QStringLiteral("Firmware: Smoke CoreMark"));
+        CHECK(!window.selectFirmware(QStringLiteral("does-not-exist")));
+        CHECK(QMetaObject::invokeMethod(&window, "swapFirmwareNow", Qt::DirectConnection));
+        CHECK(logEdit->toPlainText().contains(
+            QStringLiteral("[gui] swapping firmware: Smoke CoreMark")));
+        CHECK(waitUntil([&] {
+            return fakeProcess->stopCount == 1 && fakeProcess->startCount == 2 &&
+                   fakeProcess->lastHasElf &&
+                   connectionLabel->text() == QStringLiteral("Connected (WSL)");
+        }));
+        CHECK(window.selectFirmware(QStringLiteral("custom-smoke-demo")));
+        CHECK(firmwareAction->text() == QStringLiteral("Firmware: Smoke Demo"));
+        CHECK(QMetaObject::invokeMethod(&window, "swapFirmwareNow", Qt::DirectConnection));
+        CHECK(logEdit->toPlainText().contains(
+            QStringLiteral("[gui] swapping firmware: Smoke Demo")));
+        CHECK(waitUntil([&] {
+            return fakeProcess->stopCount == 2 && fakeProcess->startCount == 3 &&
+                   fakeProcess->lastHasElf &&
+                   connectionLabel->text() == QStringLiteral("Connected (WSL)");
+        }));
+
+        // Missing .bin blocks Swap without stopping the running emulator.
+        CHECK(window.selectFirmware(QStringLiteral("custom-smoke-missing")));
+        clickNextMessageButton(QStringLiteral("Close"));
+        CHECK(QMetaObject::invokeMethod(&window, "swapFirmwareNow", Qt::DirectConnection));
+        CHECK(fakeProcess->stopCount == 2 && fakeProcess->startCount == 3);
+        CHECK(connectionLabel->text() == QStringLiteral("Connected (WSL)"));
+
+        // A missing ELF offers Clear ELF. The first attempt stays blocked,
+        // then the bin-only entry starts without --elf.
+        CHECK(window.selectFirmware(QStringLiteral("custom-smoke-missing-elf")));
+        clickNextMessageButton(QStringLiteral("Clear ELF"));
+        CHECK(QMetaObject::invokeMethod(&window, "swapFirmwareNow", Qt::DirectConnection));
+        CHECK(fakeProcess->stopCount == 2 && fakeProcess->startCount == 3);
+        CHECK(logEdit->toPlainText().contains(
+            QStringLiteral("[gui] ELF cleared: Smoke Missing ELF")));
+        CHECK(QMetaObject::invokeMethod(&window, "swapFirmwareNow", Qt::DirectConnection));
+        CHECK(waitUntil([&] {
+            return fakeProcess->stopCount == 3 && fakeProcess->startCount == 4 &&
+                   !fakeProcess->lastHasElf &&
+                   connectionLabel->text() == QStringLiteral("Connected (WSL)") &&
+                   widgetHasText(radioCard, QStringLiteral("Wi-Fi: SoftAP")) &&
+                   widgetHasText(radioCard, QStringLiteral("SSID: myssid")) &&
+                   widgetHasText(radioCard, QStringLiteral("BLE state: No ELF")) &&
+                   cardSummary(radioCard) == QStringLiteral("SoftAP myssid · BLE No ELF");
+        }));
+
+        CHECK(window.selectFirmware(QStringLiteral("custom-smoke-demo")));
+        CHECK(firmwareAction->text() == QStringLiteral("Firmware: Smoke Demo"));
+        CHECK(QMetaObject::invokeMethod(&window, "swapFirmwareNow", Qt::DirectConnection));
+        CHECK(logEdit->toPlainText().contains(
+            QStringLiteral("[gui] swapping firmware: Smoke Demo")));
+        CHECK(waitUntil([&] {
+            return fakeProcess->stopCount == 4 && fakeProcess->startCount == 5 &&
+                   fakeProcess->lastHasElf &&
+                   connectionLabel->text() == QStringLiteral("Connected (WSL)") &&
+                   widgetHasText(radioCard, QStringLiteral("BLE state: ELF passed")) &&
+                   cardSummary(radioCard) == QStringLiteral("SoftAP myssid · BLE ELF passed");
+        }));
+    }
+
+    // Firmware dialog: status, built-in protection, ELF pairing, remove, and
+    // attach/stopped swap button states.
+    {
+        FirmwareLibrary dialogLibrary;
+        dialogLibrary.load(QString());
+        CHECK(dialogLibrary.entries().size() == 10);
+        CHECK(dialogLibrary.selectedId() == QStringLiteral("custom-smoke-demo"));
+        FirmwareDialog dialog(dialogLibrary, true, false);
+        QListWidget* firmwareList =
+            dialog.findChild<QListWidget*>(QStringLiteral("FirmwareList"));
+        QPushButton* useButton =
+            dialog.findChild<QPushButton*>(QStringLiteral("FirmwareUseButton"));
+        QPushButton* swapButton =
+            dialog.findChild<QPushButton*>(QStringLiteral("FirmwareSwapButton"));
+        QPushButton* removeButton =
+            dialog.findChild<QPushButton*>(QStringLiteral("FirmwareRemoveButton"));
+        QPushButton* chooseElfButton =
+            dialog.findChild<QPushButton*>(QStringLiteral("FirmwareChooseElfButton"));
+        QPushButton* clearElfButton =
+            dialog.findChild<QPushButton*>(QStringLiteral("FirmwareClearElfButton"));
+        QLabel* pathsLabel =
+            dialog.findChild<QLabel*>(QStringLiteral("FirmwarePathsLabel"));
+        QLabel* statusLabel =
+            dialog.findChild<QLabel*>(QStringLiteral("FirmwareStatusLabel"));
+        CHECK(firmwareList != nullptr && firmwareList->count() == 10);
+        CHECK(useButton && swapButton && removeButton && chooseElfButton && clearElfButton);
+        CHECK(pathsLabel && statusLabel);
+        if (useButton && swapButton && removeButton && chooseElfButton && clearElfButton &&
+            pathsLabel && statusLabel) {
+            dialog.selectEntry(QStringLiteral("custom-smoke-demo"));
+            CHECK(dialog.currentEntryId() == QStringLiteral("custom-smoke-demo"));
+            CHECK(useButton->isEnabled());
+            CHECK(!swapButton->isHidden() && swapButton->isEnabled());
+            CHECK(removeButton->isEnabled());
+            CHECK(chooseElfButton->isEnabled());
+            CHECK(clearElfButton->isEnabled());
+            CHECK(pathsLabel->text().contains(smokeDemoBin));
+            CHECK(statusLabel->text() == QStringLiteral("Status: Ready"));
+
+            dialog.selectEntry(QStringLiteral("custom-smoke-bare"));
+            CHECK(useButton->isEnabled());
+            CHECK(statusLabel->text() == QStringLiteral("Status: No ELF"));
+            CHECK(!clearElfButton->isEnabled());
+
+            dialog.selectEntry(FirmwareLibrary::demoId());
+            CHECK(!removeButton->isEnabled());
+            CHECK(!chooseElfButton->isEnabled());
+            CHECK(!clearElfButton->isEnabled());
+
+            dialog.selectEntry(QStringLiteral("custom-smoke-missing"));
+            CHECK(!useButton->isEnabled());
+            CHECK(!swapButton->isEnabled());
+            CHECK(statusLabel->text() == QStringLiteral("Status: Missing"));
+            CHECK(!clearElfButton->isEnabled());
+
+            dialog.selectEntry(QStringLiteral("custom-smoke-dialog-missing-elf"));
+            CHECK(!useButton->isEnabled());
+            CHECK(!swapButton->isEnabled());
+            CHECK(statusLabel->text() == QStringLiteral("Status: Missing"));
+            CHECK(clearElfButton->isEnabled());
+            clearElfButton->click();
+            CHECK(statusLabel->text() == QStringLiteral("Status: No ELF"));
+            CHECK(useButton->isEnabled());
+            CHECK(swapButton->isEnabled());
+
+            const QString pairDir = firmwareDir.filePath(QStringLiteral("dlg-pair"));
+            const QString pairBin = pairDir + QStringLiteral("/Dlg Firmware.bin");
+            CHECK(makeFirmwareFile(pairBin));
+            CHECK(makeFirmwareFile(pairDir + QStringLiteral("/build/Dlg Firmware.elf")));
+            const QString addedId = dialog.addFirmwareFromPaths(pairBin);
+            CHECK(!addedId.isEmpty());
+            CHECK(dialogLibrary.find(addedId) != nullptr);
+            if (const FirmwareEntry* added = dialogLibrary.find(addedId)) {
+                CHECK(added->name == QStringLiteral("Dlg Firmware"));
+                CHECK(!added->elfPath.isEmpty());
+                CHECK(FirmwareLibrary::status(*added) == FirmwareStatus::Ready);
+            }
+            CHECK(dialog.currentEntryId() == addedId);
+            CHECK(dialogLibrary.selectedId() == QStringLiteral("custom-smoke-demo"));
+            removeButton->click();
+            CHECK(dialogLibrary.find(addedId) == nullptr);
+            CHECK(dialogLibrary.selectedId() == QStringLiteral("custom-smoke-demo"));
+
+            dialog.selectEntry(QStringLiteral("custom-smoke-coremark"));
+            swapButton->click();
+            CHECK(dialog.action() == FirmwareDialog::Action::SwapRestart);
+            CHECK(dialogLibrary.selectedId() == QStringLiteral("custom-smoke-coremark"));
+        }
+
+        FirmwareDialog attachedDialog(dialogLibrary, false, true);
+        QPushButton* attachedSwap =
+            attachedDialog.findChild<QPushButton*>(QStringLiteral("FirmwareSwapButton"));
+        QLabel* attachedNote =
+            attachedDialog.findChild<QLabel*>(QStringLiteral("FirmwareSwapNote"));
+        CHECK(attachedSwap != nullptr && attachedNote != nullptr);
+        if (attachedSwap && attachedNote) {
+            CHECK(!attachedSwap->isHidden());
+            CHECK(!attachedSwap->isEnabled());
+            CHECK(!attachedNote->isHidden());
+        }
+        FirmwareDialog stoppedDialog(dialogLibrary, false, false);
+        QPushButton* stoppedSwap =
+            stoppedDialog.findChild<QPushButton*>(QStringLiteral("FirmwareSwapButton"));
+        CHECK(stoppedSwap != nullptr && stoppedSwap->isHidden());
+        CHECK(stoppedDialog.findChild<QPushButton*>(
+                  QStringLiteral("FirmwareUseButton")));
+
+        // Restore the smoke demo selection for the rest of the test.
+        CHECK(dialogLibrary.setSelectedId(QStringLiteral("custom-smoke-demo")));
+        dialogLibrary.save();
+    }
+
     // Stop: fake process stops, sockets close, and the window returns to Stopped.
     stopAction->trigger();
-    CHECK(fakeProcess->stopCount == 1);
+    CHECK(fakeProcess->stopCount == 5);
     CHECK(waitUntil([&] {
         return !fakeProcess->isActive() &&
                connectionLabel->text() == QStringLiteral("Stopped") &&
@@ -1935,9 +2232,18 @@ int main(int argc, char** argv) {
         CHECK(cardSummary(card) == QStringLiteral("Press Start"));
     }
 
+    // Missing firmware blocks Start and keeps the window stopped.
+    CHECK(window.selectFirmware(QStringLiteral("custom-smoke-missing")));
+    clickNextMessageButton(QStringLiteral("Close"));
+    startAction->trigger();
+    CHECK(fakeProcess->startCount == 5);
+    CHECK(connectionLabel->text() == QStringLiteral("Stopped"));
+    CHECK(startAction->isEnabled());
+    CHECK(window.selectFirmware(QStringLiteral("custom-smoke-demo")));
+
     // Attach: connect to a second fake server pair without starting a process.
     window.attachToHost(QStringLiteral("127.0.0.1"), attachUart.port(), attachControl.port());
-    CHECK(fakeProcess->startCount == 1);
+    CHECK(fakeProcess->startCount == 5);
     CHECK(waitUntil([&] {
         return attachControl.connections >= 1 && attachUart.connections >= 1 &&
                attachControl.hasCommand(QStringLiteral("part display input redraw")) &&
@@ -2031,7 +2337,7 @@ int main(int argc, char** argv) {
 
     // Stop in attached mode disconnects only, with no process stop call.
     stopAction->trigger();
-    CHECK(fakeProcess->stopCount == 1);
+    CHECK(fakeProcess->stopCount == 5);
     CHECK(waitUntil([&] {
         return connectionLabel->text() == QStringLiteral("Stopped") &&
                startAction->isEnabled() && !stopAction->isEnabled() &&

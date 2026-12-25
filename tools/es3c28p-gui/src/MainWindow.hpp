@@ -4,6 +4,7 @@
 #include <QMainWindow>
 #include <QString>
 
+#include "FirmwareLibrary.hpp"
 #include "FrameStore.hpp"
 #include "Settings.hpp"
 
@@ -39,6 +40,7 @@ public:
     ~MainWindow() override;
 
     void attachToHost(const QString& host, quint16 uartPort, quint16 controlPort);
+    bool selectFirmware(const QString& id);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -48,6 +50,9 @@ private slots:
     void onStopClicked();
     void onAttachClicked();
     void onSetupClicked();
+    void onFirmwareClicked();
+    void startFirmwareSwap();
+    void swapFirmwareNow();
     void onResetClicked();
     void onEnLowClicked();
     void onEnHighClicked();
@@ -109,7 +114,11 @@ private:
     void resendBatterySettings();
     void requestLedState();
     void requestAudioState();
-    void startEmulator();
+    void updateFirmwareLabel();
+    void tryStartPendingSwap();
+    bool validateSelectedFirmware();
+    bool showFirmwareMessage(const QString& message, bool offerClearElf = false);
+    void startEmulator(bool hasElf);
     void finishRunFolderCheck(QProcess* probe, bool cancel);
     void cancelRunFolderCheck();
     void showRunFolderCheckError(const QString& details);
@@ -117,6 +126,7 @@ private:
     void showRunFilesMessage(const QString& message);
 
     Settings m_settings;
+    FirmwareLibrary m_firmware;
 
     EmuProcess* m_process = nullptr;
     QThread* m_controlThread = nullptr;
@@ -148,6 +158,7 @@ private:
     QAction* m_stopAction = nullptr;
     QAction* m_attachAction = nullptr;
     QAction* m_setupAction = nullptr;
+    QAction* m_firmwareAction = nullptr;
     QAction* m_resetAction = nullptr;
     QAction* m_enLowAction = nullptr;
     QAction* m_enHighAction = nullptr;
@@ -175,6 +186,8 @@ private:
     bool m_controlConnected = false;
     bool m_uartConnected = false;
     bool m_attachedMode = false;
+    bool m_swapPending = false;
+    bool m_swapStartPending = false;
     bool m_batteryWireSuppressed = false;
     bool m_closing = false;
     bool m_touchPending = false;

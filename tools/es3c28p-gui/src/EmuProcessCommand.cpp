@@ -34,7 +34,7 @@ QString wslPath(const QString& windowsPath) {
 
 QString startScript(const QString& tag, const QString& runFolder, quint16 uartPort,
                     quint16 controlPort, const QString& audioWavPath,
-                    const QString& bleHciBackend) {
+                    const QString& bleHciBackend, bool hasElf) {
     QString partWavArgument;
     if (!audioWavPath.isEmpty()) {
         partWavArgument = QStringLiteral(" --part-wav ") +
@@ -44,15 +44,18 @@ QString startScript(const QString& tag, const QString& runFolder, quint16 uartPo
     if (!bleHciBackend.trimmed().isEmpty()) {
         bleArgument = QStringLiteral(" --ble-hci ") + shellQuote(bleHciBackend.trimmed());
     }
+    const QString elfArgument =
+        hasElf ? QStringLiteral(" --elf firmware.elf") : QString();
     return QStringLiteral(
                "command -v esp-emu >/dev/null 2>&1 || "
                "{ echo 'esp-emu not found in WSL; use Setup to check it' >&2; exit 127; }; "
-               "cd '%1' && exec -a %2 esp-emu --chip esp32s3 "
-               "--firmware lcdwiki_es3c28p_demo.bin --elf lcdwiki_es3c28p_demo.elf "
-               "--psram-size 8M --cosim-board board.json --uart-tcp 127.0.0.1:%3 "
-               "--control-tcp 127.0.0.1:%4%5%6")
-        .arg(runFolder)
+               "cd %1 && exec -a %2 esp-emu --chip esp32s3 "
+               "--firmware firmware.bin%3 "
+               "--psram-size 8M --cosim-board board.json --uart-tcp 127.0.0.1:%4 "
+               "--control-tcp 127.0.0.1:%5%6%7")
+        .arg(shellQuote(runFolder))
         .arg(tag)
+        .arg(elfArgument)
         .arg(uartPort)
         .arg(controlPort)
         .arg(bleArgument)

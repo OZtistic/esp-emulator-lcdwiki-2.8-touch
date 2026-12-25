@@ -49,6 +49,10 @@ set(ES3C28P_GUI_SOURCES
     src/EmuProcess.cpp
     src/EmuProcessCommand.hpp
     src/EmuProcessCommand.cpp
+    src/FirmwareLibrary.hpp
+    src/FirmwareLibrary.cpp
+    src/FirmwareDialog.hpp
+    src/FirmwareDialog.cpp
     src/FrameStore.hpp
     src/FrameStore.cpp
     src/RenderPoll.hpp
@@ -73,6 +77,8 @@ qt_add_executable(es3c28p-gui-tests
     src/EmuControlClient.cpp
     src/EmuProcessCommand.hpp
     src/EmuProcessCommand.cpp
+    src/FirmwareLibrary.hpp
+    src/FirmwareLibrary.cpp
     src/FrameStore.hpp
     src/FrameStore.cpp
     src/RenderPoll.hpp
