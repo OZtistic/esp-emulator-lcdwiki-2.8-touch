@@ -76,11 +76,24 @@ The staged `www/` folder is ignored by git. Do not commit it.
 
 This app runs locally only. GitHub Actions and GitHub Pages are off for
 this fork. The fork has no ES3C28P Pages workflow. Build and serve the page
-on this computer with `stage.ps1` and `serve.py`. Built `.bin` and `.wasm`
-files stay out of git. The test screen PNG in `test-screens/` is in git
-because the local firmware build needs it.
+on this computer with `start.py` (or `stage.ps1` and `serve.py`). Built
+`.bin` and `.wasm` files stay out of git. The test screen PNG in
+`test-screens/` is in git because the local firmware build needs it.
 
 ## Run locally
+
+From the fork root, use the start script:
+
+```sh
+python tools/es3c28p-web/start.py
+```
+
+It runs `stage.ps1` when the staged page is missing or out of date, starts
+`serve.py` on `127.0.0.1`, and opens the page in the default browser. Press
+Ctrl+C to stop the server. Use `--port 9000` to change the first port tried
+and `--no-browser` to skip opening the browser.
+
+You can also start the staged folder by hand:
 
 ```sh
 cd tools/es3c28p-web/www
@@ -91,6 +104,24 @@ Open <http://127.0.0.1:8080/es3c28p.html> in a browser and click **Start**.
 The site root `/` also opens the page through `index.html` and a redirect.
 The server listens on `127.0.0.1` only. It sends `Cache-Control: no-store`
 and the correct MIME type for `.wasm` files.
+
+## Local browser check
+
+`check.py` opens the staged page in a headless browser, runs the main
+controls, and prints `PASS` or `FAIL` for each check. It starts `serve.py`
+and makes a temporary 4 MiB test card image by itself. It checks the page
+load and default zoom, Start and the LCD, zoom 1x/2x/Fit and window resize,
+landscape rotation and touch, Tap center, the Battery Wi-Fi preset, Console
+pause/wrap/clear, Save screen PNG sizes, card pick and first Reset chip,
+and a second Reset chip with the card mounted.
+
+```sh
+python tools/es3c28p-web/check.py
+```
+
+Run `stage.ps1` first if `www/` is missing or out of date. The script exits
+with code 1 when any check fails. It needs only Python and Edge, Chrome, or
+Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
 
 ## Manual check list for M1
 
@@ -163,4 +194,7 @@ are not in this version.
 - `index.html`: a small redirect from the site root to `es3c28p.html`.
 - `stage.ps1`: builds or finds the inputs and creates the staged folder.
 - `serve.py`: local no-cache static server on `127.0.0.1`.
+- `start.py`: stages when needed, starts the server, opens the browser, and
+  stops cleanly with Ctrl+C.
+- `check.py`: local headless browser checks for the staged page.
 - `README.md`: this file.
