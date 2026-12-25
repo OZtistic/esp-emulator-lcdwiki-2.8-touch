@@ -417,12 +417,14 @@ def run_checks(cdp, card_path):
         cards = evaluate(cdp, """(() => ({
           count: document.querySelectorAll(".card").length,
           missing: ["zoom-fit", "zoom-1x", "zoom-2x", "rotate", "screen", "restart-ready",
-                    "stage-readout", "touch-readout"].filter((id) => !document.getElementById(id)),
+                    "stage-readout", "touch-readout", "sd-test"].filter((id) => !document.getElementById(id)),
           restartReadyDisabled: document.getElementById("restart-ready").disabled,
+          testCardDisabled: document.getElementById("sd-test").disabled,
         }))()""")
         require(not cards["missing"], f"missing elements: {cards['missing']}")
         require(cards["count"] == 6, f"expected 6 cards, found {cards['count']}")
         require(cards["restartReadyDisabled"], "Restart + ready starts enabled")
+        require(cards["testCardDisabled"], "Create test card starts enabled")
         require(state["stage"] == "-" and state["touch"] == "-", f"initial readouts are {state['stage']} / {state['touch']}")
         require(state["headFits"], "top bar overflows at 1300 px")
         require(state["panel"] == "240 × 320", f"panel pill is {state['panel']}")
@@ -467,6 +469,7 @@ def run_checks(cdp, card_path):
         require(state["stage"] == "ready", f"stage pill is {state['stage']}")
         require(state["touch"] == "-", f"touch point pill is {state['touch']}")
         require(not evaluate(cdp, "document.getElementById('restart-ready').disabled"), "Restart + ready stayed disabled")
+        require(not evaluate(cdp, "document.getElementById('sd-test').disabled"), "Create test card stayed disabled")
         require(stats["details"] == 6 and stats["empty"] == 0, f"cards not filled: {stats}")
         require(stats["nonblack"] > 1000 and stats["colors"] > 10, f"LCD is blank: {stats}")
         require(stats["screens"] > 0, "no SCREEN: line in the log")
@@ -604,6 +607,24 @@ def run_checks(cdp, card_path):
         fresh, log = wait_reset(before)
         require_card_mount(fresh, log, "first reset")
 
+    def test_card():
+        click("sd-test")
+        wait_for(cdp, "document.getElementById('sd-note').textContent.includes('Test card created')", "test card create", 3)
+        note = evaluate(cdp, "document.getElementById('sd-note').textContent")
+        require("Mounted: no" in note, f"test card note is {note}")
+        require(not evaluate(cdp, "document.getElementById('sd-save').disabled"), "Save card image stayed disabled")
+        before = js_log(cdp)["count"]
+        click("restart")
+        fresh, log = wait_reset(before)
+        require_card_mount(fresh, log, "test card")
+        before_dl = evaluate(cdp, "window.__checkDownloads.length")
+        click("sd-save")
+        record = get_download(cdp, before_dl)
+        require(record["name"] == "es3c28p-card.img" and record["type"] == "application/octet-stream",
+                f"test card download is {record['name']} / {record['type']}")
+        require(record["size"] == 4 * 1024 * 1024, f"test card download size is {record['size']}")
+        require(bytes(record["bytes"][3:11]) == b"MSDOS5.0", f"test card boot sector is {record['bytes'][:16]}")
+
     def card_mount():
         pick_card()
         first_reset()
@@ -641,6 +662,7 @@ def run_checks(cdp, card_path):
     check("Battery Wi-Fi TX preset updates readback", battery_preset)
     check("Console pause, wrap, and clear", console_controls)
     check("Save screen PNG keeps panel size", save_png)
+    check("Create test card mounts and saves a 4 MiB card", test_card)
     check("Card pick and first Reset chip mount the card", card_mount)
     check("Second Reset chip keeps the card mounted", repeated_reset)
     check("Restart + ready quick action waits for STAGE: ready", restart_ready)

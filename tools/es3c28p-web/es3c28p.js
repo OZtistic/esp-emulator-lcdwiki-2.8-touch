@@ -449,18 +449,69 @@ function sdLine(line) {
   }
   renderSd();
 }
+/** A 4 MiB FAT16 sample card with one HELLO.TXT file, made in the tab. */
+function makeTestCard() {
+  const total = 4 * 1024 * 1024;
+  const sectors = total / 512;
+  const fatSectors = 32;
+  const rootSectors = 32;
+  const dataStart = 1 + 2 * fatSectors + rootSectors;
+  const img = new Uint8Array(total);
+  const v = new DataView(img.buffer);
+  const put = (offset, text) => {
+    for (let i = 0; i < text.length; i++) img[offset + i] = text.charCodeAt(i);
+  };
+  put(0, "\xeb\x3c\x90MSDOS5.0");
+  v.setUint16(11, 512, true);
+  img[13] = 1;
+  v.setUint16(14, 1, true);
+  img[16] = 2;
+  v.setUint16(17, 512, true);
+  v.setUint16(19, sectors, true);
+  img[21] = 0xf8;
+  v.setUint16(22, fatSectors, true);
+  v.setUint16(24, 63, true);
+  v.setUint16(26, 255, true);
+  img[36] = 0x80;
+  img[38] = 0x29;
+  v.setUint32(39, 0x45533343, true);
+  put(43, "ES3C28P    FAT16   ");
+  img[510] = 0x55;
+  img[511] = 0xaa;
+  for (let n = 1; n <= 2; n++) {
+    const off = (1 + (n - 1) * fatSectors) * 512;
+    v.setUint16(off, 0xfff8, true);
+    v.setUint16(off + 2, 0xffff, true);
+    v.setUint16(off + 4, 0xffff, true);
+  }
+  const root = (1 + 2 * fatSectors) * 512;
+  put(root, "HELLO   TXT");
+  img[root + 11] = 0x20;
+  v.setUint16(root + 26, 2, true);
+  v.setUint32(root + 28, 6, true);
+  put(dataStart * 512, "hello\n");
+  return img;
+}
+
+function selectCard(bytes, note) {
+  sdCard = { bytes };
+  sd.mount = false;
+  sd.files = [];
+  sd.note = note;
+  renderSd();
+  $("sd-save").disabled = false;
+}
+
 $("sd-pick").onclick = () => $("sd-file").click();
+$("sd-test").onclick = () => {
+  selectCard(makeTestCard(), "Test card created. Press Reset chip to mount it.");
+};
 $("sd-file").onchange = async () => {
   const file = $("sd-file").files?.[0];
   if (!file) return;
   const bytes = await file.arrayBuffer();
   $("sd-file").value = "";
-  sdCard = { bytes };
-  sd.mount = false;
-  sd.files = [];
-  sd.note = `${file.name} picked. Press Reset chip to mount it.`;
-  renderSd();
-  $("sd-save").disabled = false;
+  selectCard(bytes, `${file.name} picked. Press Reset chip to mount it.`);
 };
 $("sd-save").onclick = () => {
   const img = emu.sd_image();
@@ -628,7 +679,7 @@ $("start").onclick = async () => {
     document.body.classList.add("running");
     status("running", "ok");
 
-    for (const id of ["restart", "restart-ready", "tap-center", "battery-36", "listen", "sd-pick", "battery-rest",
+    for (const id of ["restart", "restart-ready", "tap-center", "battery-36", "listen", "sd-pick", "sd-test", "battery-rest",
                       "battery-idle", "battery-wifi", "battery-load", "battery-res"]) {
       $(id).disabled = false;
     }
