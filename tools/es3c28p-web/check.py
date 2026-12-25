@@ -565,7 +565,12 @@ def run_checks(cdp, card_path):
         edges = screen_edges()
         require(edges["leftOk"] and edges["rightOk"], f"landscape 2x screen is clipped at 446 px: {edges}")
         click("zoom-fit")
-        fit = wait_state(lambda s: s["pressed"]["fit"] == "true" and s["inside"], "narrow Fit")
+        fit = wait_state(lambda s: s["pressed"]["fit"] == "true" and s["inside"]
+                         and s["rect"][0] > 0 and s["rect"][1] > 0, "narrow Fit")
+        require(fit["rect"][0] < 640 and fit["rect"][1] < 480,
+                f"narrow Fit did not scale down landscape 2x: {fit['rect']}")
+        require(abs(fit["rect"][0] / fit["rect"][1] - 4 / 3) < 0.01,
+                f"narrow Fit aspect is {fit['rect']}")
         require(fit["stageScroll"][1] <= fit["stageScroll"][0], f"Fit still scrolls at 446 px: {fit['stageScroll']}")
         click("zoom-1x")
         click("rotate")

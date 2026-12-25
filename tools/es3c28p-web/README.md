@@ -123,12 +123,12 @@ and the correct MIME type for `.wasm` files.
 controls, and prints `PASS` or `FAIL` for each check. It starts `serve.py`
 and makes a temporary 4 MiB test card image by itself. It checks the page
 load and default zoom, Start and the LCD, the stage and touch point
-readouts, zoom 1x/2x/Fit and window resize, narrow-window top bar fit and
-horizontal scrolling, landscape rotation and touch, Tap center, keyboard focus and
-arrow-key touch placement, the Battery Wi-Fi preset, Console pause, wrap,
-and clear, Save screen PNG sizes, Create test card mount and save, card
-pick with Save off until Reset chip, bad image rejection, a second Reset
-chip, and Restart + ready with the card mounted.
+readouts, zoom 1x/2x/Fit and window resize, narrow-window top bar fit
+and horizontal scrolling, landscape rotation and touch, Tap center,
+keyboard focus and arrow-key touch placement, the Battery Wi-Fi preset,
+Console pause, wrap, and clear, Save screen PNG sizes, Create test card
+mount and save, card pick with Save off until Reset chip, bad image
+rejection, a second Reset chip, and Restart + ready with the card mounted.
 
 ```sh
 python tools/es3c28p-web/check.py
