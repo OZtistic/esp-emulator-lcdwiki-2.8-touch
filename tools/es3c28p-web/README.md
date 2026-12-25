@@ -25,9 +25,9 @@ parts:
 - Stage: the board in the middle, with the 240 x 320 LCD in a white body.
   Click or drag on the LCD to touch. Focus the LCD and use the arrow keys to
   move the touch point by 8 px, then Enter or Space to tap. Under the LCD
-  are the panel pill, the
-  **Fit**, **1x**, and **2x** zoom buttons, and a **Rotate to landscape**
-  button. **1x** shows 240 x 320, **2x** shows 480 x 640, and **Fit** scales
+  are the panel pill, the **Fit**, **1x**, and **2x** zoom buttons, and a
+  **Rotate to landscape** button. **1x** shows 240 x 320, **2x** shows
+  480 x 640, and **Fit** scales
   the screen to stay inside the window; the sizes swap in landscape.
   The rotate button turns the picture 90 degrees
   anticlockwise into a 320 x 240 landscape body and the button changes to
@@ -124,10 +124,10 @@ and makes a temporary 4 MiB test card image by itself. It checks the page
 load and default zoom, Start and the LCD, the stage and touch point
 readouts, zoom 1x/2x/Fit and window resize, narrow-window horizontal
 scrolling, landscape rotation and touch, Tap center, keyboard focus and
-arrow-key touch placement, the Battery Wi-Fi preset, Console pause/wrap/clear, Save screen
-PNG sizes, Create test card mount and save, card pick with Save off until
-Reset chip, bad image rejection, a second Reset chip, and Restart + ready
-with the card mounted.
+arrow-key touch placement, the Battery Wi-Fi preset, Console pause, wrap,
+and clear, Save screen PNG sizes, Create test card mount and save, card
+pick with Save off until Reset chip, bad image rejection, a second Reset
+chip, and Restart + ready with the card mounted.
 
 ```sh
 python tools/es3c28p-web/check.py
@@ -210,11 +210,12 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
     stays `running`, the card stays mounted, and no timeout line appears.
     Without a ready line within 15 s, the log shows
     `restart + ready: timed out waiting for STAGE: ready`.
-18. Keyboard: press Tab until the LCD has a focus outline. The panel pill
-    shows `120,160`. Press the right and down arrow keys: the pill shows
-    `128,168`, and the arrow keys stop at the panel bounds. Press Space or
-    Enter: the log shows `TOUCH: x=128 y=168` and `TOUCH: released`. After
-    **Rotate to landscape**, the arrow keys follow the shown orientation.
+18. Keyboard: press Tab until the LCD has a focus outline. Press the right
+    arrow key: the pill moves from `120,160` to `128,160` (8 px). Press the
+    down arrow key: `128,168`. Arrow keys stop at the panel bounds. Press
+    Space or Enter: the log shows `TOUCH: x=128 y=168` and `TOUCH:
+    released`. After **Rotate to landscape**, the arrow keys follow the
+    shown orientation.
 
 Without a picked or created card image, the firmware prints `SD: no card
 (...)` and continues. The page makes a sample card on demand and does not

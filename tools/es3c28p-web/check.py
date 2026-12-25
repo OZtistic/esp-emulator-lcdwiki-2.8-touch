@@ -531,23 +531,26 @@ def run_checks(cdp, card_path):
         wait_state(lambda s: not s["landscape"] and s["rect"] == [240, 320], "portrait again")
 
     def narrow_scroll():
+        def screen_edges():
+            return evaluate(cdp, """(() => {
+              const stage = document.getElementById("stage");
+              const screen = document.getElementById("screen");
+              const sr = stage.getBoundingClientRect();
+              stage.scrollLeft = 0;
+              const leftOk = screen.getBoundingClientRect().left >= sr.left - 1;
+              stage.scrollLeft = stage.scrollWidth;
+              const rightOk = screen.getBoundingClientRect().right <= sr.right + 1;
+              stage.scrollLeft = 0;
+              return {leftOk, rightOk};
+            })()""")
+
         cdp.call("Emulation.setDeviceMetricsOverride", {"width": 446, "height": 700, "deviceScaleFactor": 1, "mobile": False})
         wait_state(lambda s: s["win"] == [446, 700], "446 px window")
         click("zoom-2x")
         state = wait_state(lambda s: s["rect"] == [480, 640], "narrow 2x zoom")
         require(state["stageScroll"][1] > state["stageScroll"][0],
                 f"2x has no horizontal scroll at 446 px: {state['stageScroll']}")
-        edges = evaluate(cdp, """(() => {
-          const stage = document.getElementById("stage");
-          const screen = document.getElementById("screen");
-          const sr = stage.getBoundingClientRect();
-          stage.scrollLeft = 0;
-          const leftOk = screen.getBoundingClientRect().left >= sr.left - 1;
-          stage.scrollLeft = stage.scrollWidth;
-          const rightOk = screen.getBoundingClientRect().right <= sr.right + 1;
-          stage.scrollLeft = 0;
-          return {leftOk, rightOk};
-        })()""")
+        edges = screen_edges()
         require(edges["leftOk"] and edges["rightOk"], f"2x screen is clipped at 446 px: {edges}")
         click("zoom-1x")
         wait_state(lambda s: s["rect"] == [240, 320], "narrow 1x zoom")
@@ -557,17 +560,7 @@ def run_checks(cdp, card_path):
         state = wait_state(lambda s: s["rect"] == [640, 480], "narrow landscape 2x")
         require(state["stageScroll"][1] > state["stageScroll"][0],
                 f"landscape 2x has no horizontal scroll at 446 px: {state['stageScroll']}")
-        edges = evaluate(cdp, """(() => {
-          const stage = document.getElementById("stage");
-          const screen = document.getElementById("screen");
-          const sr = stage.getBoundingClientRect();
-          stage.scrollLeft = 0;
-          const leftOk = screen.getBoundingClientRect().left >= sr.left - 1;
-          stage.scrollLeft = stage.scrollWidth;
-          const rightOk = screen.getBoundingClientRect().right <= sr.right + 1;
-          stage.scrollLeft = 0;
-          return {leftOk, rightOk};
-        })()""")
+        edges = screen_edges()
         require(edges["leftOk"] and edges["rightOk"], f"landscape 2x screen is clipped at 446 px: {edges}")
         click("zoom-fit")
         fit = wait_state(lambda s: s["pressed"]["fit"] == "true" and s["inside"], "narrow Fit")
@@ -590,9 +583,11 @@ def run_checks(cdp, card_path):
     def keyboard_touch():
         require(evaluate(cdp, "document.getElementById('screen').tabIndex === 0"),
                 "touch canvas is not focusable")
+        evaluate(cdp, "document.getElementById('screen').dispatchEvent(new PointerEvent('pointerleave'))")
+        require(js_state(cdp)["touch"] == "-", f"touch pill before keyboard focus is {js_state(cdp)['touch']}")
         require(evaluate(cdp, "document.getElementById('screen').focus(); document.activeElement.id === 'screen'"),
                 "touch canvas did not take focus")
-        require(js_state(cdp)["touch"] == "120,160", f"keyboard focus point is {js_state(cdp)['touch']}")
+        require(js_state(cdp)["touch"] == "-", f"focus changed the touch pill to {js_state(cdp)['touch']}")
         evaluate(cdp, """(() => {
           const c = document.getElementById("screen");
           const key = (name) => c.dispatchEvent(new KeyboardEvent("keydown", {key: name, bubbles: true, cancelable: true}));
@@ -610,8 +605,22 @@ def run_checks(cdp, card_path):
         wait_state(lambda s: s["landscape"] and s["rect"] == [320, 240], "keyboard landscape")
         evaluate(cdp, "document.getElementById('screen').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowUp', bubbles: true, cancelable: true}))")
         require(js_state(cdp)["touch"] == "136,168", f"landscape arrow gave {js_state(cdp)['touch']}")
+        before = js_log(cdp)["count"]
+        evaluate(cdp, "document.getElementById('screen').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))")
+        wait_for(cdp, f"""(() => {{
+          const fresh = [...document.querySelectorAll("#log > div")].slice({before}).map((x) => x.textContent);
+          return fresh.includes("TOUCH: x=136 y=168") && fresh.includes("TOUCH: released");
+        }})()""", "keyboard Enter tap", 3)
         click("rotate")
         wait_state(lambda s: not s["landscape"] and s["rect"] == [240, 320], "keyboard portrait")
+        evaluate(cdp, """(() => {
+          const c = document.getElementById("screen");
+          const key = (name) => c.dispatchEvent(new KeyboardEvent("keydown", {key: name, bubbles: true, cancelable: true}));
+          for (let i = 0; i < 40; i++) { key("ArrowLeft"); key("ArrowUp"); }
+        })()""")
+        require(js_state(cdp)["touch"] == "0,0", f"arrow keys did not clamp at 0,0: {js_state(cdp)['touch']}")
+        evaluate(cdp, "document.getElementById('screen').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}))")
+        require(js_state(cdp)["touch"] == "0,0", f"arrow keys moved past 0,0: {js_state(cdp)['touch']}")
 
     def battery_preset():
         click("battery-wifi")
@@ -715,18 +724,31 @@ def run_checks(cdp, card_path):
         first_reset()
 
     def bad_card():
-        evaluate(cdp, """(() => {
+        def bad_pick(script, text):
+            evaluate(cdp, script)
+            wait_for(cdp, f"document.getElementById('sd-note').textContent.includes('{text}')", "bad card pick", 3)
+            note = evaluate(cdp, "document.getElementById('sd-note').textContent")
+            require("Mounted: yes · card.img" in note, f"bad pick changed the mounted card: {note}")
+            require(not evaluate(cdp, "document.getElementById('sd-save').disabled"),
+                    "Save card image turned off after a bad pick")
+
+        bad_pick("""(() => {
           const input = document.getElementById("sd-file");
           const dt = new DataTransfer();
           dt.items.add(new File([new Uint8Array(600)], "bad.img"));
           input.files = dt.files;
           input.dispatchEvent(new Event("change", {bubbles: true}));
-        })()""")
-        wait_for(cdp, "document.getElementById('sd-note').textContent.includes('looks invalid')", "bad card pick", 3)
-        note = evaluate(cdp, "document.getElementById('sd-note').textContent")
-        require("Mounted: yes · card.img" in note, f"bad pick changed the mounted card: {note}")
-        require(not evaluate(cdp, "document.getElementById('sd-save').disabled"),
-                "Save card image turned off after a bad pick")
+        })()""", "looks invalid")
+        bad_pick("""(() => {
+          const bytes = new Uint8Array(512);
+          bytes[510] = 0x55;
+          bytes[511] = 0xaa;
+          const input = document.getElementById("sd-file");
+          const dt = new DataTransfer();
+          dt.items.add(new File([bytes], "bad-sector.img"));
+          input.files = dt.files;
+          input.dispatchEvent(new Event("change", {bubbles: true}));
+        })()""", "invalid sector size 0")
 
     def repeated_reset():
         before = js_log(cdp)["count"]

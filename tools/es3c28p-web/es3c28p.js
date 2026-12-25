@@ -753,19 +753,20 @@ $("start").onclick = async () => {
     });
 
     const KEY_STEP = 8;
+    const KEY_MOVES = {
+      portrait: { ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP] },
+      landscape: { ArrowLeft: [0, -KEY_STEP], ArrowRight: [0, KEY_STEP], ArrowUp: [KEY_STEP, 0], ArrowDown: [-KEY_STEP, 0] },
+    };
     const keyPoint = { x: 120, y: 160 };
     const showKeyPoint = () => {
       $("touch-readout").textContent = `${keyPoint.x},${keyPoint.y}`;
     };
-    canvas.addEventListener("focus", showKeyPoint);
     canvas.addEventListener("keydown", (ev) => {
-      const moves = landscape
-        ? { ArrowLeft: [0, -KEY_STEP], ArrowRight: [0, KEY_STEP], ArrowUp: [KEY_STEP, 0], ArrowDown: [-KEY_STEP, 0] }
-        : { ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP] };
-      if (moves[ev.key]) {
+      const move = KEY_MOVES[landscape ? "landscape" : "portrait"][ev.key];
+      if (move) {
         ev.preventDefault();
-        keyPoint.x = Math.max(0, Math.min(W - 1, keyPoint.x + moves[ev.key][0]));
-        keyPoint.y = Math.max(0, Math.min(H - 1, keyPoint.y + moves[ev.key][1]));
+        keyPoint.x = Math.max(0, Math.min(W - 1, keyPoint.x + move[0]));
+        keyPoint.y = Math.max(0, Math.min(H - 1, keyPoint.y + move[1]));
         showKeyPoint();
       } else if (ev.key === "Enter" || ev.key === " ") {
         ev.preventDefault();

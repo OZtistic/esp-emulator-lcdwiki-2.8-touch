@@ -96,6 +96,6 @@ input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }
 
 @media (max-width: 1230px) {
   #stage { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; justify-content: start; }
-  #device { grid-column: 1 / -1; order: -1; justify-self: start; width: max-content; max-width: none; margin-inline: auto; }
+  #device { grid-column: 1 / -1; order: -1; justify-self: start; width: max-content; margin-inline: auto; }
   #wires { display: none; }
 }
