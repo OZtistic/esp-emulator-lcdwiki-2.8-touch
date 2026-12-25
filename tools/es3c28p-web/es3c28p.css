@@ -64,7 +64,8 @@ input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }
 
 /* The device: each of the panel's 240 x 320 pixels on a screen pixel, scaled by --zoom. */
 #device { --zoom: 1; position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 12px; }
-#body { padding: 13px; border-radius: 6px; background: linear-gradient(155deg, #ffffff, #e4e5e1 75%);
+#board-scroll { display: flex; max-width: 100%; overflow-x: auto; }
+#body { flex: none; margin-inline: auto; padding: 13px; border-radius: 6px; background: linear-gradient(155deg, #ffffff, #e4e5e1 75%);
         border: 1px solid #c9cbc5; box-shadow: 0 24px 60px #000a, inset 0 1px 0 #fff, inset 0 -2px 4px #0000001f; }
 #glass { width: calc(240px * var(--zoom)); height: calc(320px * var(--zoom)); display: flex; align-items: center; justify-content: center;
          border-radius: 8px; overflow: hidden; background: #000; box-shadow: 0 0 0 2px #08080b; }
@@ -96,7 +97,7 @@ input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }
 
 @media (max-width: 1230px) {
   #stage { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; justify-content: start; }
-  #device { grid-column: 1 / -1; order: -1; justify-self: start; width: max-content; margin-inline: auto; }
+  #device { grid-column: 1 / -1; order: -1; width: 100%; }
   #wires { display: none; }
 }
 

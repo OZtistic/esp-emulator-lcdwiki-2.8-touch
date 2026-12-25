@@ -60,9 +60,9 @@ that says what it does.
 
 At narrow widths, below 1230 px, the board goes on top and the cards sit
 under it in two columns. The top bar wraps onto more rows so it does not
-overflow. When 1x, 2x, or landscape is wider than the window, the stage
-scrolls sideways so every pixel is reachable. Fit keeps the board inside
-the window.
+overflow. When 1x, 2x, or landscape is wider than the window, the board
+scrolls sideways inside the stage so every pixel is reachable, while the
+controls and cards stay in view. Fit keeps the board inside the window.
 
 ## Stage the assets
 
@@ -198,8 +198,9 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
     orientations. Open and close **Console** with **Fit** on: the screen
     rescales. The panel pill and the 1x and 2x tooltips show the current
     panel size. At narrow widths, such as 446 px, **2x** (480 x 640) and
-    landscape **2x** (640 x 480) scroll sideways inside the stage, and
-    **Fit** still fits inside the window. **Save screen PNG** still saves a
+    landscape **2x** (640 x 480) scroll sideways inside the stage while
+    the controls and cards stay in view, and **Fit** still fits inside the
+    window. **Save screen PNG** still saves a
     240 x 320 PNG (320 x 240 in landscape).
 16. With the picked card still mounted, click **Reset chip** a second time.
     The status stays `running`, the log shows `chip reset`, `SD: mounted`,

@@ -295,6 +295,7 @@ def js_state(cdp):
       const r = c.getBoundingClientRect();
       const stageEl = $("stage");
       const stage = stageEl.getBoundingClientRect();
+      const boardScrollEl = $("board-scroll");
       const header = document.querySelector("header");
       const pressed = (id) => $(id).getAttribute("aria-pressed");
       return {
@@ -304,7 +305,7 @@ def js_state(cdp):
         touch: $("touch-readout").textContent,
         headFits: header.scrollWidth <= header.clientWidth,
         headSize: [header.clientWidth, header.scrollWidth],
-        stageScroll: [stageEl.clientWidth, stageEl.scrollWidth, stageEl.scrollLeft],
+        boardScroll: [boardScrollEl.clientWidth, boardScrollEl.scrollWidth, boardScrollEl.scrollLeft],
         panel: $("panel-size").textContent,
         glass: [$("glass").offsetWidth, $("glass").offsetHeight],
         rect: [Math.round(r.width), Math.round(r.height)],
@@ -534,15 +535,25 @@ def run_checks(cdp, card_path):
     def narrow_scroll():
         def screen_edges():
             return evaluate(cdp, """(() => {
-              const stage = document.getElementById("stage");
+              const box = document.getElementById("board-scroll");
               const screen = document.getElementById("screen");
-              const sr = stage.getBoundingClientRect();
-              stage.scrollLeft = 0;
-              const leftOk = screen.getBoundingClientRect().left >= sr.left - 1;
-              stage.scrollLeft = stage.scrollWidth;
-              const rightOk = screen.getBoundingClientRect().right <= sr.right + 1;
-              stage.scrollLeft = 0;
+              const br = box.getBoundingClientRect();
+              box.scrollLeft = 0;
+              const leftOk = screen.getBoundingClientRect().left >= br.left - 1;
+              box.scrollLeft = box.scrollWidth;
+              const rightOk = screen.getBoundingClientRect().right <= br.right + 1;
+              box.scrollLeft = 0;
               return {leftOk, rightOk};
+            })()""")
+
+        def controls_fit():
+            return evaluate(cdp, """(() => {
+              const stage = document.getElementById("stage").getBoundingClientRect();
+              const fits = (id) => {
+                const r = document.getElementById(id).getBoundingClientRect();
+                return r.left >= stage.left && r.right <= stage.right && r.left >= 0 && r.right <= innerWidth;
+              };
+              return {under: fits("under"), hint: fits("hint")};
             })()""")
 
         cdp.call("Emulation.setDeviceMetricsOverride", {"width": 446, "height": 700, "deviceScaleFactor": 1, "mobile": False})
@@ -550,20 +561,24 @@ def run_checks(cdp, card_path):
         require(state["headFits"], f"top bar overflows at 446 px: {state['headSize']}")
         click("zoom-2x")
         state = wait_state(lambda s: s["rect"] == [480, 640], "narrow 2x zoom")
-        require(state["stageScroll"][1] > state["stageScroll"][0],
-                f"2x has no horizontal scroll at 446 px: {state['stageScroll']}")
+        require(state["boardScroll"][1] > state["boardScroll"][0],
+                f"2x has no horizontal scroll at 446 px: {state['boardScroll']}")
         edges = screen_edges()
         require(edges["leftOk"] and edges["rightOk"], f"2x screen is clipped at 446 px: {edges}")
+        controls = controls_fit()
+        require(controls["under"] and controls["hint"], f"2x controls are clipped at 446 px: {controls}")
         click("zoom-1x")
         wait_state(lambda s: s["rect"] == [240, 320], "narrow 1x zoom")
         click("rotate")
         wait_state(lambda s: s["landscape"] and s["rect"] == [320, 240], "narrow landscape")
         click("zoom-2x")
         state = wait_state(lambda s: s["rect"] == [640, 480], "narrow landscape 2x")
-        require(state["stageScroll"][1] > state["stageScroll"][0],
-                f"landscape 2x has no horizontal scroll at 446 px: {state['stageScroll']}")
+        require(state["boardScroll"][1] > state["boardScroll"][0],
+                f"landscape 2x has no horizontal scroll at 446 px: {state['boardScroll']}")
         edges = screen_edges()
         require(edges["leftOk"] and edges["rightOk"], f"landscape 2x screen is clipped at 446 px: {edges}")
+        controls = controls_fit()
+        require(controls["under"] and controls["hint"], f"landscape 2x controls are clipped at 446 px: {controls}")
         click("zoom-fit")
         fit = wait_state(lambda s: s["pressed"]["fit"] == "true" and s["inside"]
                          and s["rect"][0] > 0 and s["rect"][1] > 0, "narrow Fit")
@@ -571,7 +586,7 @@ def run_checks(cdp, card_path):
                 f"narrow Fit did not scale down landscape 2x: {fit['rect']}")
         require(abs(fit["rect"][0] / fit["rect"][1] - 4 / 3) < 0.01,
                 f"narrow Fit aspect is {fit['rect']}")
-        require(fit["stageScroll"][1] <= fit["stageScroll"][0], f"Fit still scrolls at 446 px: {fit['stageScroll']}")
+        require(fit["boardScroll"][1] <= fit["boardScroll"][0], f"Fit still scrolls at 446 px: {fit['boardScroll']}")
         click("zoom-1x")
         click("rotate")
         wait_state(lambda s: not s["landscape"] and s["rect"] == [240, 320], "portrait after narrow check")
