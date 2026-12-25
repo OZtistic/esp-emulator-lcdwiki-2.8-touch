@@ -9,4 +9,3 @@ firmware/lcdwiki_es3c28p_demo/main/screens_data.inc
 firmware/lcdwiki_es3c28p_demo/main/screens.sha256
 examples/boards/lcdwiki_es3c28p/card.img
 tools/es3c28p-web/www/
-test-screens/

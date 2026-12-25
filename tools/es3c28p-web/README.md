@@ -69,6 +69,18 @@ page. Use `-ReleaseArchive <path>` to select another archive file.
 
 The staged `www/` folder is ignored by git. Do not commit it.
 
+## Publish to GitHub Pages
+
+The workflow `.github/workflows/es3c28p-pages.yml` publishes this page when
+`main` changes in `tools/es3c28p-web/` or its inputs. It can also be run by
+hand from the Actions tab.
+
+The job builds the demo firmware in the `espressif/idf:v6.1.1` container and
+builds the five part `.wasm` files. Then it runs `stage.ps1`, removes
+`serve.py`, and uploads the staged `www/` folder as the Pages artifact.
+Built `.bin` and `.wasm` files stay out of git. The test screen PNG in
+`test-screens/` is in git because the firmware build needs it.
+
 ## Run locally
 
 ```sh

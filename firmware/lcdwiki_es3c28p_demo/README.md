@@ -136,8 +136,8 @@ esp-emu --chip esp32s3 --firmware lcdwiki_es3c28p_demo.bin \
 - The embedded screens are zlib streams. `lcd.cpp` decodes them with the
   chip ROM's tinfl into `s_fb`. The inflater state is static, not on the main
   task stack; a stack-sized inflater overflowed the 3.5 KB main stack.
-- `test-screens/` is not committed. The generated `screens.bin`,
-  `screens_data.inc` and `screens.sha256` are not committed either.
+- `test-screens/` is committed so CI can build the image. The generated
+  `screens.bin`, `screens_data.inc` and `screens.sha256` are not committed.
 - The SDMMC driver prints `input line delay not supported, fallback to 0
   delay` at 20 MHz. It is harmless.
 - `card.img` is not committed; the fork `.gitignore` excludes it.
