@@ -367,11 +367,12 @@ void MainWindow::setupUi() {
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         scroll->setFixedWidth(292);
-        scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+        scroll->viewport()->setObjectName(QStringLiteral("CardColumnViewport"));
         return scroll;
     };
     QScrollArea* leftScroll = makeCardColumnScroll(QStringLiteral("CardColumnScroll"));
     QWidget* leftColumn = new QWidget(leftScroll);
+    leftColumn->setObjectName(QStringLiteral("CardColumnContent"));
     QVBoxLayout* leftLayout = new QVBoxLayout(leftColumn);
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(12);
@@ -446,6 +447,7 @@ void MainWindow::setupUi() {
 
     QScrollArea* rightScroll = makeCardColumnScroll(QStringLiteral("CardColumnScroll"));
     QWidget* rightColumn = new QWidget(rightScroll);
+    rightColumn->setObjectName(QStringLiteral("CardColumnContent"));
     QVBoxLayout* rightLayout = new QVBoxLayout(rightColumn);
     rightLayout->setContentsMargins(0, 0, 0, 0);
     rightLayout->setSpacing(12);

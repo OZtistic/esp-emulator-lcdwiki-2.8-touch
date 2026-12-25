@@ -13,8 +13,10 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QHostAddress>
+#include <QImage>
 #include <QLabel>
 #include <QListWidget>
+#include <QProgressBar>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMetaType>
@@ -842,6 +844,8 @@ int main(int argc, char** argv) {
         CHECK(scroll->verticalScrollBarPolicy() == Qt::ScrollBarAsNeeded);
         CHECK(scroll->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
         CHECK(scroll->verticalScrollBar()->width() == 0);
+        CHECK(scroll->viewport()->objectName() == QStringLiteral("CardColumnViewport"));
+        CHECK(scroll->viewport()->styleSheet().isEmpty());
     }
     for (CollapsibleCard* card : cards) {
         card->setExpanded(true);
@@ -1116,6 +1120,52 @@ int main(int argc, char** argv) {
     onTopAction->setChecked(false);
     CHECK(!window.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
     CHECK(window.isVisible());
+
+    // Card column controls keep their dark background. Transparent column
+    // layers must not remove the fill from their child controls.
+    {
+        QWidget fieldHost;
+        showHidden(&fieldHost);
+        fieldHost.resize(320, 340);
+        QScrollArea fieldScroll(&fieldHost);
+        fieldScroll.setObjectName(QStringLiteral("CardColumnScroll"));
+        fieldScroll.viewport()->setObjectName(QStringLiteral("CardColumnViewport"));
+        fieldScroll.setWidgetResizable(true);
+        fieldScroll.resize(292, 320);
+        QWidget fieldContent;
+        fieldContent.setObjectName(QStringLiteral("CardColumnContent"));
+        QVBoxLayout fieldLayout(&fieldContent);
+        QComboBox fieldCombo;
+        fieldCombo.addItem(QStringLiteral("USB powered"));
+        QSpinBox fieldSpin;
+        fieldSpin.setValue(150);
+        fieldSpin.setSuffix(QStringLiteral(" mOhm"));
+        QPushButton fieldButton(QStringLiteral("Run sag test"));
+        QListWidget fieldList;
+        fieldList.setMinimumHeight(40);
+        QProgressBar fieldBar;
+        fieldLayout.addWidget(&fieldCombo);
+        fieldLayout.addWidget(&fieldSpin);
+        fieldLayout.addWidget(&fieldButton);
+        fieldLayout.addWidget(&fieldList);
+        fieldLayout.addWidget(&fieldBar);
+        fieldScroll.setWidget(&fieldContent);
+        QCoreApplication::processEvents();
+        const auto checkBackground = [](QWidget* field, const QColor& color) {
+            CHECK(field->width() > 70 && field->height() >= 4);
+            QImage image(field->size(), QImage::Format_ARGB32);
+            image.fill(Qt::transparent);
+            field->render(&image);
+            CHECK(image.pixelColor(field->width() - 35, field->height() / 2) == color);
+        };
+        const QColor fieldColor(QStringLiteral("#1d2029"));
+        checkBackground(&fieldCombo, fieldColor);
+        checkBackground(&fieldSpin, fieldColor);
+        checkBackground(&fieldButton, fieldColor);
+        checkBackground(&fieldList, QColor(QStringLiteral("#0a0b0e")));
+        checkBackground(&fieldBar, fieldColor);
+        closeHidden(&fieldHost);
+    }
 
     macroTapAction->trigger();
     CHECK(waitUntil([&] {

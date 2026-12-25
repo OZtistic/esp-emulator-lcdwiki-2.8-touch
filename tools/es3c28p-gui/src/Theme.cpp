@@ -11,7 +11,8 @@ QWidget#BoardBody { background-color: qlineargradient(x1:0.22, y1:0, x2:0.78, y2
                      border: 1px solid #c9cbc5; border-radius: 6px; }
 QWidget[card="true"] { background-color: #16181f; border: 1px solid #272b37; border-radius: 12px; }
 QToolButton#CardChevron { background: transparent; border: none; padding: 0; }
-QScrollArea#CardColumnScroll { background: transparent; border: none; }
+QScrollArea#CardColumnScroll, QWidget#CardColumnViewport, QWidget#CardColumnContent {
+    background: transparent; border: none; }
 QScrollArea#CardColumnScroll QScrollBar:vertical { width: 0px; min-width: 0px; max-width: 0px;
                                                    margin: 0px; border: none; background: transparent; }
 QLabel { background: transparent; }
