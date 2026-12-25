@@ -59,9 +59,10 @@ After Start, the values and controls appear. Every control has a tooltip
 that says what it does.
 
 At narrow widths, below 1230 px, the board goes on top and the cards sit
-under it in two columns. When 1x, 2x, or landscape is wider than the
-window, the stage scrolls sideways so every pixel is reachable. Fit keeps
-the board inside the window.
+under it in two columns. The top bar wraps onto more rows so it does not
+overflow. When 1x, 2x, or landscape is wider than the window, the stage
+scrolls sideways so every pixel is reachable. Fit keeps the board inside
+the window.
 
 ## Stage the assets
 
@@ -122,8 +123,8 @@ and the correct MIME type for `.wasm` files.
 controls, and prints `PASS` or `FAIL` for each check. It starts `serve.py`
 and makes a temporary 4 MiB test card image by itself. It checks the page
 load and default zoom, Start and the LCD, the stage and touch point
-readouts, zoom 1x/2x/Fit and window resize, narrow-window horizontal
-scrolling, landscape rotation and touch, Tap center, keyboard focus and
+readouts, zoom 1x/2x/Fit and window resize, narrow-window top bar fit and
+horizontal scrolling, landscape rotation and touch, Tap center, keyboard focus and
 arrow-key touch placement, the Battery Wi-Fi preset, Console pause, wrap,
 and clear, Save screen PNG sizes, Create test card mount and save, card
 pick with Save off until Reset chip, bad image rejection, a second Reset

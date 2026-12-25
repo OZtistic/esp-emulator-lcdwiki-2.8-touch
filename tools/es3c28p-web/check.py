@@ -303,6 +303,7 @@ def js_state(cdp):
         stage: $("stage-readout").textContent,
         touch: $("touch-readout").textContent,
         headFits: header.scrollWidth <= header.clientWidth,
+        headSize: [header.clientWidth, header.scrollWidth],
         stageScroll: [stageEl.clientWidth, stageEl.scrollWidth, stageEl.scrollLeft],
         panel: $("panel-size").textContent,
         glass: [$("glass").offsetWidth, $("glass").offsetHeight],
@@ -545,7 +546,8 @@ def run_checks(cdp, card_path):
             })()""")
 
         cdp.call("Emulation.setDeviceMetricsOverride", {"width": 446, "height": 700, "deviceScaleFactor": 1, "mobile": False})
-        wait_state(lambda s: s["win"] == [446, 700], "446 px window")
+        state = wait_state(lambda s: s["win"] == [446, 700], "446 px window")
+        require(state["headFits"], f"top bar overflows at 446 px: {state['headSize']}")
         click("zoom-2x")
         state = wait_state(lambda s: s["rect"] == [480, 640], "narrow 2x zoom")
         require(state["stageScroll"][1] > state["stageScroll"][0],
