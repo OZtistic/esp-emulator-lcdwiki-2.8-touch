@@ -86,7 +86,7 @@ $("save-log").onclick = () => {
 
 function status(text, kind = "") {
   $("status").textContent = text;
-  $("status-dot").className = "dot " + kind;
+  $("status-dot").className = kind ? "dot " + kind : "dot";
 }
 function fail(text) {
   status("failed", "warn");
@@ -240,6 +240,11 @@ let emu = null;
 let board = null;
 let parts = null;
 let send = null;
+let pump = null;
+let running = false;
+let runId = 0;
+let frameId = 0;
+let stateTimers = [];
 
 // --- speaker: Listen only, what the codec plays on this computer ---------------
 
@@ -257,7 +262,7 @@ const AUDIO_LEAD_S = 1.0;
 const AUDIO_MAX_LEAD_S = 1.5;
 const audio = () => (ac ??= new AudioContext());
 function pull() {
-  if (!listening || pulling || document.hidden) return;
+  if (!parts || !listening || pulling || document.hidden) return;
   pulling = true;
   parts.codec.worker.postMessage({ type: "audio_out" });
 }
@@ -295,6 +300,18 @@ $("listen").onclick = async () => {
   if (listening) await audio().resume();
   else playAt = 0;
 };
+function stopListening() {
+  listening = false;
+  pulling = false;
+  playAt = 0;
+  soundRate = 0;
+  $("listen").classList.remove("on");
+  $("listen").textContent = "Listen";
+  if (ac) {
+    ac.close().catch(() => {});
+    ac = null;
+  }
+}
 setInterval(pull, 40);
 
 // --- speaker, LED and battery readback ----------------------------------------
@@ -594,9 +611,10 @@ function waitForReady() {
 }
 
 function tapPoint(x, y) {
+  if (!send) return;
   $("touch-readout").textContent = `${x},${y}`;
   send("touch", `down:${x},${y}`);
-  setTimeout(() => send("touch", "up"), 80);
+  setTimeout(() => { if (send) send("touch", "up"); }, 80);
 }
 
 $("tap-center").onclick = () => tapPoint(120, 160);
@@ -622,12 +640,174 @@ $("restart-ready").onclick = () => {
   }
 };
 
+// --- touch: the pointer on the glass is a finger on the panel -----------------
+
+const at = (ev) => {
+  const r = canvas.getBoundingClientRect();
+  const u = (ev.clientX - r.left) / r.width;
+  const v = (ev.clientY - r.top) / r.height;
+  // Landscape turns the picture 90 degrees anticlockwise: display x is
+  // the portrait y, and display y is the portrait x from the right edge.
+  const x = Math.floor((landscape ? 1 - v : u) * W);
+  const y = Math.floor((landscape ? u : v) * H);
+  const point = `${Math.max(0, Math.min(W - 1, x))},${Math.max(0, Math.min(H - 1, y))}`;
+  $("touch-readout").textContent = point;
+  return point;
+};
+let down = false;
+canvas.addEventListener("pointerdown", (ev) => {
+  if (!send || ev.button !== 0) return;
+  canvas.setPointerCapture(ev.pointerId);
+  down = true;
+  send("touch", "down:" + at(ev));
+});
+canvas.addEventListener("pointermove", (ev) => {
+  if (!send) return;
+  const point = at(ev);
+  if (down) send("touch", "move:" + point);
+});
+canvas.addEventListener("pointerleave", () => {
+  if (!down) $("touch-readout").textContent = "-";
+});
+const KEY_STEP = 8;
+const KEY_MOVES = {
+  portrait: { ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP] },
+  landscape: { ArrowLeft: [0, -KEY_STEP], ArrowRight: [0, KEY_STEP], ArrowUp: [KEY_STEP, 0], ArrowDown: [-KEY_STEP, 0] },
+};
+const keyPoint = { x: 120, y: 160 };
+const showKeyPoint = () => {
+  $("touch-readout").textContent = `${keyPoint.x},${keyPoint.y}`;
+};
+canvas.addEventListener("keydown", (ev) => {
+  if (!send) return;
+  const move = KEY_MOVES[landscape ? "landscape" : "portrait"][ev.key];
+  if (move) {
+    ev.preventDefault();
+    keyPoint.x = Math.max(0, Math.min(W - 1, keyPoint.x + move[0]));
+    keyPoint.y = Math.max(0, Math.min(H - 1, keyPoint.y + move[1]));
+    showKeyPoint();
+  } else if (ev.key === "Enter" || ev.key === " ") {
+    ev.preventDefault();
+    showKeyPoint();
+    tapPoint(keyPoint.x, keyPoint.y);
+  }
+});
+const lift = () => { if (down) { down = false; if (send) send("touch", "up"); } };
+canvas.addEventListener("pointerup", lift);
+canvas.addEventListener("pointercancel", lift);
+
+// --- stop: back to the resting state, ready for the next Start ----------------
+
+const REST_DISABLED = ["restart", "restart-ready", "tap-center", "battery-36", "listen", "sd-pick",
+  "sd-test", "sd-save", "save-png", "mic-mute", "battery-rest", "battery-idle", "battery-wifi",
+  "battery-load", "battery-res"];
+
+function resetControls() {
+  for (const id of REST_DISABLED) $(id).disabled = true;
+  const startButton = $("start");
+  startButton.disabled = false;
+  startButton.textContent = "Start";
+  startButton.title = "Start the firmware and the five virtual parts";
+}
+
+function resetReadouts() {
+  status("idle");
+  $("stage-readout").textContent = "-";
+  $("touch-readout").textContent = "-";
+  $("fps").textContent = "–";
+  $("display-note").textContent = "Press Start to run the demo.";
+  $("touch-note").textContent = "Press Start to run the demo.";
+  $("level").style.width = "0";
+  $("level-val").textContent = "–";
+  $("speaker-note").textContent = "Silent until the firmware plays something.";
+  $("mic-note").textContent = "Microphone: waiting for codec state.";
+  $("mic-mute").textContent = "Mute microphone";
+  micMutedNow = true;
+  $("led-swatch").style.background = "#303030";
+  $("led-hex").textContent = "Color: -";
+  $("led-note").textContent = "State: - · Frames: - · Pixels: -";
+  batteryRest.value = "3700";
+  $("rest-val").textContent = restText(3700);
+  batteryLoad.value = "0";
+  $("battery-load-val").textContent = "0 mA";
+  batteryRes.value = "150";
+  $("battery-res-val").textContent = "150 mOhm";
+  $("battery-val").textContent = "Battery: -";
+  $("adc-val").textContent = "ADC: -";
+  $("drop-val").textContent = "Drop: -";
+  samples.length = 0;
+  lastBattery = { battery: -1, adc: -1, drop: -1 };
+  $("battery-samples").textContent = "No samples yet.";
+}
+
+function stopRun() {
+  running = false;
+  runId++;
+  cancelAnimationFrame(frameId);
+  frameId = 0;
+  for (const timer of stateTimers) clearInterval(timer);
+  stateTimers = [];
+  clearTimeout(readyTimer);
+  readyTimer = null;
+  waitingForReady = false;
+  stopListening();
+  if (pump) {
+    try { pump.stop(); } catch { /* the loop may have stopped by itself */ }
+    pump = null;
+  }
+  if (parts) {
+    for (const p of Object.values(parts)) {
+      try { p.chan.port1.close(); } catch { /* already closed */ }
+      try { p.chan.port2.close(); } catch { /* already closed */ }
+      try { p.worker.terminate(); } catch { /* already stopped */ }
+    }
+    parts = null;
+  }
+  if (emu) {
+    try { emu.free(); } catch { /* already freed */ }
+    emu = null;
+  }
+  board = null;
+  send = null;
+  rendering = false;
+  down = false;
+  for (const name of Object.keys(wires)) wires[name].classList.remove("on");
+  for (const name of Object.keys(pulses)) clearTimeout(pulses[name]);
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, W, H);
+  frames = 0;
+  sdCard = null;
+  sdAttachedCard = null;
+  sd.mount = false;
+  sd.size = "";
+  sd.files = [];
+  sd.note = "";
+  renderSd();
+  syncCardUi();
+  resetReadouts();
+  resetControls();
+  document.body.classList.remove("running");
+}
+
 // --- start the board ----------------------------------------------------------
 
 let rendering = false;
 
-$("start").onclick = async () => {
-  $("start").disabled = true;
+$("start").onclick = () => {
+  if (running) {
+    stopRun();
+    put("stopped", "dim");
+    return;
+  }
+  if ($("start").disabled) return;
+  startRun();
+};
+
+async function startRun() {
+  const myRun = ++runId;
+  const startButton = $("start");
+  startButton.disabled = true;
+  startButton.textContent = "Starting...";
   status("loading");
   try {
     const boardResponse = await fetch(BOARD_URL, { cache: "no-store" });
@@ -657,6 +837,7 @@ $("start").onclick = async () => {
       const worker = new Worker("./part-worker.js", { type: "module" });
       const chan = new MessageChannel();
       worker.onmessage = (ev) => {
+        if (myRun !== runId) return;
         const m = ev.data;
         if (m.type === "ready") {
           attached.add(name);
@@ -682,7 +863,7 @@ $("start").onclick = async () => {
       parts[name] = { worker, chan, at, module: modules[i] };
     });
     send = (name, kind, wire = name) => { parts[name].worker.postMessage({ type: "input", kind }); pulse(wire); };
-    const pump = new CosimPump(
+    pump = new CosimPump(
       emu,
       Object.fromEntries(Object.entries(parts).map(([n, p]) => [n, { port: p.chan.port1, worker: p.worker }])),
     );
@@ -715,98 +896,49 @@ $("start").onclick = async () => {
       }
     }, (e) => fail(String((e && e.message) || e)));
 
+    running = true;
     document.body.classList.add("running");
     status("running", "ok");
+    startButton.disabled = false;
+    startButton.textContent = "Stop";
+    startButton.title = "Stop the firmware and the five virtual parts";
 
     for (const id of ["restart", "restart-ready", "tap-center", "battery-36", "listen", "sd-pick", "sd-test", "battery-rest",
                       "battery-idle", "battery-wifi", "battery-load", "battery-res"]) {
       $(id).disabled = false;
     }
 
-    // --- touch: the pointer on the glass is a finger on the panel ---------------
-
-    const at = (ev) => {
-      const r = canvas.getBoundingClientRect();
-      const u = (ev.clientX - r.left) / r.width;
-      const v = (ev.clientY - r.top) / r.height;
-      // Landscape turns the picture 90 degrees anticlockwise: display x is
-      // the portrait y, and display y is the portrait x from the right edge.
-      const x = Math.floor((landscape ? 1 - v : u) * W);
-      const y = Math.floor((landscape ? u : v) * H);
-      const point = `${Math.max(0, Math.min(W - 1, x))},${Math.max(0, Math.min(H - 1, y))}`;
-      $("touch-readout").textContent = point;
-      return point;
-    };
-    let down = false;
-    canvas.addEventListener("pointerdown", (ev) => {
-      if (ev.button !== 0) return;
-      canvas.setPointerCapture(ev.pointerId);
-      down = true;
-      send("touch", "down:" + at(ev));
-    });
-    canvas.addEventListener("pointermove", (ev) => {
-      const point = at(ev);
-      if (down) send("touch", "move:" + point);
-    });
-    canvas.addEventListener("pointerleave", () => {
-      if (!down) $("touch-readout").textContent = "-";
-    });
-
-    const KEY_STEP = 8;
-    const KEY_MOVES = {
-      portrait: { ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP] },
-      landscape: { ArrowLeft: [0, -KEY_STEP], ArrowRight: [0, KEY_STEP], ArrowUp: [KEY_STEP, 0], ArrowDown: [-KEY_STEP, 0] },
-    };
-    const keyPoint = { x: 120, y: 160 };
-    const showKeyPoint = () => {
-      $("touch-readout").textContent = `${keyPoint.x},${keyPoint.y}`;
-    };
-    canvas.addEventListener("keydown", (ev) => {
-      const move = KEY_MOVES[landscape ? "landscape" : "portrait"][ev.key];
-      if (move) {
-        ev.preventDefault();
-        keyPoint.x = Math.max(0, Math.min(W - 1, keyPoint.x + move[0]));
-        keyPoint.y = Math.max(0, Math.min(H - 1, keyPoint.y + move[1]));
-        showKeyPoint();
-      } else if (ev.key === "Enter" || ev.key === " ") {
-        ev.preventDefault();
-        showKeyPoint();
-        tapPoint(keyPoint.x, keyPoint.y);
-      }
-    });
-
-    const lift = () => { if (down) { down = false; send("touch", "up"); } };
-    canvas.addEventListener("pointerup", lift);
-    canvas.addEventListener("pointercancel", lift);
-
     // --- the picture, and the numbers ---------------------------------------------
 
     // One request at a time: asked again only once the last was answered.
     const frame = () => {
+      if (!running) return;
       if (!rendering) {
         rendering = true;
         parts.display.worker.postMessage({ type: "render" });
       }
-      requestAnimationFrame(frame);
+      frameId = requestAnimationFrame(frame);
     };
-    requestAnimationFrame(frame);
+    frameId = requestAnimationFrame(frame);
 
     for (const name of ["codec", "led", "battery"]) parts[name].worker.postMessage({ type: "state" });
-    setInterval(() => {
-      parts.codec.worker.postMessage({ type: "state" });
-    }, 250);
-    setInterval(() => {
+    stateTimers.push(setInterval(() => {
+      if (parts) parts.codec.worker.postMessage({ type: "state" });
+    }, 250));
+    stateTimers.push(setInterval(() => {
+      if (!parts) return;
       parts.battery.worker.postMessage({ type: "state" });
       parts.led.worker.postMessage({ type: "state" });
-    }, 500);
+    }, 500));
 
     let [lastFrames, lastWall] = [frames, performance.now()];
-    setInterval(() => {
+    stateTimers.push(setInterval(() => {
       const wall = performance.now();
       $("fps").textContent = `${Math.round(((frames - lastFrames) * 1000) / (wall - lastWall))} fps`;
       [lastFrames, lastWall] = [frames, wall];
-    }, 1000);
+    }, 1000));
   } catch (e) {
+    stopRun();
     fail(String((e && e.message) || e));
   }
-};
+}

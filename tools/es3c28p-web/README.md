@@ -17,7 +17,10 @@ parts:
 
 - Top bar: `ESP-ES3C28P` brand, a tag line, the **Start**, **Reset chip**,
   and **Restart + ready** buttons, a status pill, a stage pill, a panel
-  pill, and a screen pill in frames per second. The stage pill shows the
+  pill, and a screen pill in frames per second. While loading, **Start**
+  is disabled and reads `Starting...`. While the emulator runs, **Start**
+  reads **Stop**; click it to stop the emulator and return the page to the
+  idle state. The stage pill shows the
   last firmware stage value, for example `ready`. The panel pill shows the
   last touch point in panel pixels, for example `120,160`.
   **Restart + ready** restarts the chip and waits for the firmware
@@ -56,7 +59,10 @@ parts:
 
 Before Start, each card shows only the note `Press Start to run the demo.`
 After Start, the values and controls appear. Every control has a tooltip
-that says what it does.
+that says what it does. **Stop** stops the emulator, clears the LCD, the
+cards, the readouts and the selected SD card, disables the run controls,
+and changes the button back to **Start**. The log stays and adds a
+`stopped` line. Zoom and rotation stay as they are.
 
 At narrow widths, below 1230 px, the board goes on top and the cards sit
 under it in two columns. The top bar wraps onto more rows so it does not
@@ -128,7 +134,8 @@ and horizontal scrolling, landscape rotation and touch, Tap center,
 keyboard focus and arrow-key touch placement, the Battery Wi-Fi preset,
 Console pause, wrap, and clear, Save screen PNG sizes, Create test card
 mount and save, card pick with Save off until Reset chip, bad image
-rejection, a second Reset chip, and Restart + ready with the card mounted.
+rejection, a second Reset chip, Restart + ready with the card mounted, and
+Stop back to idle with a second Start.
 
 ```sh
 python tools/es3c28p-web/check.py
@@ -143,7 +150,7 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
 1. Click **Start**. The status pill goes to `running` with a green dot,
    Display and Touch show `Ready.`, the six cards fill in, including
    Storage, and the stage pill shows `ready`. The panel pill shows `-`.
-   **Restart + ready** turns on.
+   **Restart + ready** turns on, and **Start** changes to **Stop**.
 2. The LCD shows the test screen and redraws it every 2 s. The log shows
    `SCREEN: 1/1 <file>` lines and the firmware lines with colours: `STAGE:`
    green (`STAGE: ready` bold), `TOUCH:` blue, `SD:` purple, `BATTERY:`
@@ -218,6 +225,12 @@ Brave. Set `ES3C28P_BROWSER` to a browser path if the script cannot find one.
     Space or Enter: the log shows `TOUCH: x=128 y=168` and `TOUCH:
     released`. After **Rotate to landscape**, the arrow keys follow the
     shown orientation.
+19. Click **Stop**. The status pill goes to `idle`, the stage, panel, and
+    screen pills show `-` and `–`, the six cards show
+    `Press Start to run the demo.` again, the LCD goes black, the run
+    controls turn off, the log adds `stopped`, and the button reads
+    **Start**. Click **Start** again: the firmware boots and the LCD draws
+    again.
 
 Without a picked or created card image, the firmware prints `SD: no card
 (...)` and continues. The page makes a sample card on demand and does not
@@ -230,7 +243,8 @@ swatch, Listen-only audio with microphone status (enabled and muted), the
 SD card picker, Create test card, clear mounted/selected card state, and Save
 card image, Save screen PNG, log colour, wrap, pause, clear and save, Tap
 center, Battery 3.6 V, Reset chip,
-Restart + ready, top bar stage and panel readouts, zoom controls (Fit, 1x,
+Restart + ready, the **Start** / **Stop** toggle that returns the page to
+idle, top bar stage and panel readouts, zoom controls (Fit, 1x,
 2x, with sideways scrolling on narrow windows), and keyboard touch with
 arrow-key placement and Enter/Space tap. Microphone input or a test tone,
 and a Wi-Fi relay are not in this version.

@@ -301,6 +301,9 @@ def js_state(cdp):
       return {
         status: $("status").textContent,
         dot: $("status-dot").className,
+        startLabel: $("start").textContent,
+        startDisabled: $("start").disabled,
+        runningClass: document.body.classList.contains("running"),
         stage: $("stage-readout").textContent,
         touch: $("touch-readout").textContent,
         headFits: header.scrollWidth <= header.clientWidth,
@@ -797,6 +800,66 @@ def run_checks(cdp, card_path):
         require(log["dot"] == "dot ok", f"status dot after Restart + ready is {log['dot']}")
         require_card_mount(fresh, log, "restart + ready", "card.img")
 
+    def stop_restart():
+        state = js_state(cdp)
+        require(state["startLabel"] == "Stop" and not state["startDisabled"],
+                f"Start button while running is {state['startLabel']} / disabled {state['startDisabled']}")
+        click("start")
+        stopped = wait_state(lambda s: s["status"] == "idle" and not s["runningClass"]
+                             and s["startLabel"] == "Start", "stopped state")
+        require(stopped["dot"] == "dot", f"stopped dot is {stopped['dot']}")
+        require(stopped["stage"] == "-" and stopped["touch"] == "-",
+                f"stopped readouts are {stopped['stage']} / {stopped['touch']}")
+        require(not stopped["startDisabled"], "Start stayed disabled after Stop")
+        rest = evaluate(cdp, """(() => {
+          const $ = (id) => document.getElementById(id);
+          const ids = ["restart", "restart-ready", "tap-center", "battery-36", "listen", "sd-pick",
+                       "sd-test", "sd-save", "save-png", "mic-mute", "battery-rest", "battery-idle",
+                       "battery-wifi", "battery-load", "battery-res"];
+          const c = $("screen");
+          const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+          let nonblack = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i] || d[i + 1] || d[i + 2]) nonblack++;
+          return {
+            enabled: ids.filter((id) => !$(id).disabled),
+            empty: [...document.querySelectorAll(".card .empty")].filter((x) => getComputedStyle(x).display !== "none").length,
+            details: [...document.querySelectorAll(".card .details")].filter((x) => getComputedStyle(x).display !== "none").length,
+            nonblack,
+            fps: $("fps").textContent,
+            sdNote: $("sd-note").textContent,
+            displayNote: $("display-note").textContent,
+            touchNote: $("touch-note").textContent,
+            stageNote: $("stage-readout").textContent,
+          };
+        })()""")
+        require(rest["enabled"] == [], f"controls still enabled after Stop: {rest['enabled']}")
+        require(rest["empty"] == 3 and rest["details"] == 0, f"cards after Stop: {rest}")
+        require(rest["displayNote"] == "Press Start to run the demo." and rest["touchNote"] == "Press Start to run the demo.",
+                f"display/touch notes after Stop are {rest['displayNote']} / {rest['touchNote']}")
+        require(rest["nonblack"] == 0, f"screen kept pixels after Stop: {rest['nonblack']}")
+        require(rest["fps"] == "–", f"fps after Stop is {rest['fps']}")
+        require(rest["stageNote"] == "-", f"stage pill after Stop is {rest['stageNote']}")
+        require(rest["sdNote"].startswith("No card."), f"storage note after Stop is {rest['sdNote']}")
+        log = js_log(cdp)
+        require(log["last"] == "stopped", f"last log line after Stop is {log['last']!r}")
+        before = log["count"]
+        click("start")
+        wait_for(cdp, f"""(() => {{
+          const $ = (id) => document.getElementById(id);
+          const fresh = [...document.querySelectorAll("#log > div")].slice({before}).map((x) => x.textContent);
+          if ($("status").textContent !== "running" || !fresh.includes("STAGE: ready")) return false;
+          const c = $("screen");
+          const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i] || d[i + 1] || d[i + 2]) n++;
+          return n > 1000;
+        }})()""", "second Start LCD", 25)
+        again = js_state(cdp)
+        require(again["status"] == "running" and again["dot"] == "dot ok", f"second Start state is {again['status']}")
+        require(again["startLabel"] == "Stop" and not again["startDisabled"],
+                f"Start button after second Start is {again['startLabel']} / disabled {again['startDisabled']}")
+        require(again["stage"] == "ready", f"stage pill after second Start is {again['stage']}")
+
     check("page loaded with default 1x zoom", page_loaded)
     check("Start runs the firmware and draws the LCD", start_runs)
     check("zoom 2x, 1x, Fit, and window resize", zoom_portrait)
@@ -812,6 +875,7 @@ def run_checks(cdp, card_path):
     check("Bad card image is rejected at pick time", bad_card)
     check("Second Reset chip keeps the card mounted", repeated_reset)
     check("Restart + ready quick action waits for STAGE: ready", restart_ready)
+    check("Stop returns to idle and Start runs again", stop_restart)
 
     passed = sum(1 for _, err in results if not err)
     failed = len(results) - passed
