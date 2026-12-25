@@ -11,6 +11,7 @@
 #include <QTime>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QtGlobal>
 
 namespace {
 
@@ -26,6 +27,23 @@ constexpr BatteryModel kBatteryModels[] = {
     {QT_TR_NOOP("1S Li-ion 3.0 V"), 3000, 150},
     {QT_TR_NOOP("1S Li-ion 500 mOhm"), 3700, 500},
 };
+
+constexpr int kModelCount = int(sizeof(kBatteryModels) / sizeof(kBatteryModels[0]));
+
+constexpr int kSagLoadSteps[] = {40, 160, 355};
+constexpr int kSagStepCount = int(sizeof(kSagLoadSteps) / sizeof(kSagLoadSteps[0]));
+constexpr int kSagStepMs = 80;
+constexpr int kSagTimeoutMs = 2000;
+
+// The preset index for this rest voltage and resistance, or Custom.
+int modelIndexFor(int mv, int mohm) {
+    for (int i = 0; i < kModelCount; ++i) {
+        if (kBatteryModels[i].mv == mv && kBatteryModels[i].mohm == mohm) {
+            return i;
+        }
+    }
+    return kModelCount;
+}
 
 } // namespace
 
@@ -69,7 +87,7 @@ BatteryDock::BatteryDock(QWidget* parent)
     m_powerBox = new QComboBox(m_details);
     m_powerBox->setObjectName(QStringLiteral("BatteryPowerBox"));
     m_powerBox->addItems({tr("USB powered"), tr("Battery")});
-    m_powerBox->setToolTip(tr("Power source label for this test. The emulated ADC still measures the cell."));
+    m_powerBox->setToolTip(tr("Power source. USB powered supplies the load, so the battery has no load drop. Battery makes the cell carry the load."));
     powerRow->addWidget(powerLabel);
     powerRow->addWidget(m_powerBox, 1);
     detailsLayout->addLayout(powerRow);
@@ -83,7 +101,7 @@ BatteryDock::BatteryDock(QWidget* parent)
         m_modelBox->addItem(tr(model.label));
     }
     m_modelBox->addItem(tr("Custom"));
-    m_modelBox->setToolTip(tr("Battery model preset. Sets rest voltage and internal resistance; move either control for custom values."));
+    m_modelBox->setToolTip(tr("Battery model preset. Sets rest voltage and internal resistance. The selector follows reported values and shows Custom when they do not match a preset."));
     modelRow->addWidget(modelLabel);
     modelRow->addWidget(m_modelBox, 1);
     detailsLayout->addLayout(modelRow);
@@ -116,7 +134,7 @@ BatteryDock::BatteryDock(QWidget* parent)
     detailsLayout->addLayout(presets);
 
     m_loadLabel = new QLabel(m_details);
-    m_loadLabel->setToolTip(tr("Load current drawn from the battery."));
+    m_loadLabel->setToolTip(tr("System load current. The battery carries it when Power is Battery."));
     detailsLayout->addWidget(m_loadLabel);
 
     m_loadSlider = new QSlider(Qt::Horizontal, m_details);
@@ -143,6 +161,19 @@ BatteryDock::BatteryDock(QWidget* parent)
     resistanceRow->addWidget(m_resistanceBox);
     detailsLayout->addLayout(resistanceRow);
 
+    m_sagButton = new QPushButton(tr("Run sag test"), m_details);
+    m_sagButton->setObjectName(QStringLiteral("BatterySagTestButton"));
+    m_sagButton->setProperty("small", true);
+    m_sagButton->setAutoDefault(false);
+    m_sagButton->setToolTip(tr("Apply 40, 160, and 355 mA load steps on Battery power with the selected model. Shows the measured voltage drop and internal resistance."));
+    detailsLayout->addWidget(m_sagButton);
+    m_sagLabel = new QLabel(tr("Sag test: not run"), m_details);
+    m_sagLabel->setObjectName(QStringLiteral("BatterySagResult"));
+    m_sagLabel->setWordWrap(true);
+    m_sagLabel->setProperty("muted", true);
+    m_sagLabel->setToolTip(tr("Measured voltage drop and internal resistance from the last sag test."));
+    detailsLayout->addWidget(m_sagLabel);
+
     QLabel* samplesLabel = new QLabel(tr("Recent samples (battery / ADC)"), m_details);
     samplesLabel->setProperty("muted", true);
     detailsLayout->addWidget(samplesLabel);
@@ -162,13 +193,24 @@ BatteryDock::BatteryDock(QWidget* parent)
         connect(timer, &QTimer::timeout, this, send);
         return timer;
     };
-    m_sendTimer = makeSendTimer([this] { emit voltageRequested(m_slider->value()); });
+    m_sendTimer = makeSendTimer([this] { emit voltageRequested(m_restMv); });
     m_loadTimer = makeSendTimer([this] { emit loadRequested(m_loadSlider->value()); });
     m_resistanceTimer =
         makeSendTimer([this] { emit resistanceRequested(m_resistanceBox->value()); });
+    m_sagTimer = new QTimer(this);
+    m_sagTimer->setSingleShot(true);
+    m_sagTimer->setInterval(kSagStepMs);
+    connect(m_sagTimer, &QTimer::timeout, this, &BatteryDock::onSagStepTimeout);
+    m_sagTimeoutTimer = new QTimer(this);
+    m_sagTimeoutTimer->setSingleShot(true);
+    m_sagTimeoutTimer->setInterval(kSagTimeoutMs);
+    connect(m_sagTimeoutTimer, &QTimer::timeout, this, &BatteryDock::onSagTestTimeout);
 
     connect(m_powerBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) { updateSummary(); });
+            [this](int index) {
+                updateSummary();
+                emit powerRequested(index == 0);
+            });
     connect(m_modelBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int index) {
                 if (index < 0 || index >= m_modelBox->count() - 1) {
@@ -194,6 +236,7 @@ BatteryDock::BatteryDock(QWidget* parent)
                     setModelCustom();
                 }
                 if (m_resistanceBox->isEnabled()) {
+                    m_modelPending = true;
                     m_resistanceTimer->start();
                 }
             });
@@ -203,12 +246,29 @@ BatteryDock::BatteryDock(QWidget* parent)
     connect(m_wifiButton, &QPushButton::clicked, this, [this] {
         m_loadSlider->setValue(kWifiTxLoadMa);
     });
+    connect(m_sagButton, &QPushButton::clicked, this, &BatteryDock::startSagTest);
 
     setConnected(false);
     m_applyingModel = true;
     onSliderChanged(m_slider->value());
     m_loadLabel->setText(tr("Load: %1 mA").arg(m_loadSlider->value()));
     m_applyingModel = false;
+}
+
+bool BatteryDock::usbPowered() const {
+    return !m_powerBox || m_powerBox->currentIndex() == 0;
+}
+
+int BatteryDock::loadMa() const {
+    return m_loadSlider ? m_loadSlider->value() : 0;
+}
+
+int BatteryDock::restMv() const {
+    return m_restMv;
+}
+
+int BatteryDock::resistanceMOhm() const {
+    return m_resistanceBox ? m_resistanceBox->value() : kBatteryModels[0].mohm;
 }
 
 void BatteryDock::updateSummary() {
@@ -232,6 +292,17 @@ void BatteryDock::setModelCustom() {
     m_modelBox->setCurrentIndex(customIndex);
 }
 
+void BatteryDock::syncModelSelection() {
+    if (!m_modelBox || !m_resistanceBox) {
+        return;
+    }
+    const int index = modelIndexFor(m_restMv, m_resistanceBox->value());
+    if (m_modelBox->currentIndex() != index) {
+        const QSignalBlocker blocker(m_modelBox);
+        m_modelBox->setCurrentIndex(index);
+    }
+}
+
 void BatteryDock::updateRestLabel() {
     m_setLabel->setText(tr("Rest: %1 V (%2 mV)")
                             .arg(QString::number(m_restMv / 1000.0, 'f', 2))
@@ -245,24 +316,33 @@ void BatteryDock::onSliderChanged(int mv) {
         setModelCustom();
     }
     if (m_slider->isEnabled()) {
+        m_modelPending = true;
         m_sendTimer->start();
     }
 }
 
+void BatteryDock::updateControlsEnabled() {
+    const bool enabled = m_connected && !m_sagActive;
+    m_powerBox->setEnabled(enabled);
+    m_modelBox->setEnabled(enabled);
+    m_slider->setEnabled(enabled);
+    m_loadSlider->setEnabled(enabled);
+    m_resistanceBox->setEnabled(enabled);
+    m_idleButton->setEnabled(enabled);
+    m_wifiButton->setEnabled(enabled);
+    m_sagButton->setEnabled(enabled);
+}
+
 void BatteryDock::setConnected(bool connected) {
+    m_connected = connected;
     m_details->setVisible(connected);
     m_emptyLabel->setVisible(!connected);
-    m_powerBox->setEnabled(connected);
-    m_modelBox->setEnabled(connected);
-    m_slider->setEnabled(connected);
-    m_loadSlider->setEnabled(connected);
-    m_resistanceBox->setEnabled(connected);
-    m_idleButton->setEnabled(connected);
-    m_wifiButton->setEnabled(connected);
     if (!connected) {
+        cancelSagTest();
         m_sendTimer->stop();
         m_loadTimer->stop();
         m_resistanceTimer->stop();
+        m_modelPending = false;
         m_batteryLabel->setText(tr("Battery: -"));
         m_adcLabel->setText(tr("ADC: -"));
         m_dropLabel->setText(tr("Drop: -"));
@@ -272,6 +352,7 @@ void BatteryDock::setConnected(bool connected) {
         m_lastDropMv = -1;
         setSummary(tr("Press Start"));
     }
+    updateControlsEnabled();
 }
 
 void BatteryDock::reset() {
@@ -289,38 +370,203 @@ void BatteryDock::reset() {
     m_loadSlider->setValue(0);
     m_resistanceBox->setValue(kBatteryModels[0].mohm);
     m_applyingModel = false;
+    m_modelPending = false;
+    m_sagResults.clear();
+    m_sagLabel->setText(tr("Sag test: not run"));
+}
+
+void BatteryDock::applySagLoad(int ma) {
+    {
+        const QSignalBlocker blocker(m_loadSlider);
+        m_loadSlider->setValue(ma);
+    }
+    m_loadLabel->setText(tr("Load: %1 mA").arg(ma));
+    updateSummary();
+    emit loadRequested(ma);
+}
+
+void BatteryDock::updateSagRunningLabel() {
+    const int index = qBound(0, m_sagIndex, kSagStepCount - 1);
+    m_sagLabel->setText(tr("Sag test: running %1 mA...").arg(kSagLoadSteps[index]));
+}
+
+void BatteryDock::updateSagResultLabel() {
+    QString text = tr("Sag test: %1 load steps").arg(m_sagResults.size());
+    for (const SagResult& result : m_sagResults) {
+        text += QStringLiteral("\n%1 mA: drop %2 mV, %3 mOhm")
+                    .arg(result.loadMa)
+                    .arg(result.dropMv)
+                    .arg(result.resistanceMohm);
+    }
+    m_sagLabel->setText(text);
+}
+
+void BatteryDock::startSagTest() {
+    if (!m_connected || m_sagActive) {
+        return;
+    }
+    m_sagActive = true;
+    m_sagResults.clear();
+    m_sagIndex = 0;
+    m_sagSavedLoadMa = m_loadSlider->value();
+    m_sagSavedUsbPower = usbPowered();
+    m_sendTimer->stop();
+    m_loadTimer->stop();
+    m_resistanceTimer->stop();
+    m_sagTimer->stop();
+    m_sagTimeoutTimer->stop();
+    m_modelPending = true;
+    updateControlsEnabled();
+    updateSagRunningLabel();
+    // Stop any old load first so old state replies cannot match a test step.
+    emit loadRequested(0);
+    emit voltageRequested(m_restMv);
+    emit resistanceRequested(m_resistanceBox->value());
+    {
+        const QSignalBlocker blocker(m_powerBox);
+        m_powerBox->setCurrentIndex(1);
+    }
+    updateSummary();
+    emit powerRequested(false);
+    applySagLoad(kSagLoadSteps[0]);
+    m_sagTimeoutTimer->start();
+}
+
+void BatteryDock::onSagStepTimeout() {
+    if (!m_sagActive) {
+        return;
+    }
+    updateSagRunningLabel();
+    applySagLoad(kSagLoadSteps[m_sagIndex]);
+}
+
+void BatteryDock::onSagTestTimeout() {
+    if (!m_sagActive) {
+        return;
+    }
+    cancelSagTest();
+    m_sagLabel->setText(tr("Sag test: timed out"));
+}
+
+void BatteryDock::handleSagReading(const BatteryReading& reading) {
+    if (!m_sagActive) {
+        return;
+    }
+    const int expectedLoad = kSagLoadSteps[m_sagIndex];
+    if (reading.loadMa != expectedLoad) {
+        return;
+    }
+    if (reading.ocvMv > 0 && reading.ocvMv != m_restMv) {
+        return;
+    }
+    if (reading.resistanceMOhm >= 0 &&
+        qBound(0, reading.resistanceMOhm, kMaxResistanceMohm) !=
+            m_resistanceBox->value()) {
+        return;
+    }
+    const int dropMv =
+        reading.ocvMv > 0 ? qMax(0, reading.ocvMv - reading.batteryMv) : reading.dropMv;
+    const int resistanceMohm = qRound((dropMv * 1000.0) / expectedLoad);
+    m_sagResults.append({expectedLoad, dropMv, resistanceMohm});
+    ++m_sagIndex;
+    if (m_sagIndex < kSagStepCount) {
+        m_sagTimeoutTimer->start();
+        updateSagRunningLabel();
+        m_sagTimer->start();
+    } else {
+        finishSagTest();
+    }
+}
+
+void BatteryDock::restoreSagSelection() {
+    {
+        const QSignalBlocker blocker(m_loadSlider);
+        m_loadSlider->setValue(m_sagSavedLoadMa);
+    }
+    m_loadLabel->setText(tr("Load: %1 mA").arg(m_sagSavedLoadMa));
+    {
+        const QSignalBlocker blocker(m_powerBox);
+        m_powerBox->setCurrentIndex(m_sagSavedUsbPower ? 0 : 1);
+    }
+    updateSummary();
+}
+
+void BatteryDock::stopSagTest() {
+    m_sagTimer->stop();
+    m_sagTimeoutTimer->stop();
+    m_sagActive = false;
+    restoreSagSelection();
+    updateControlsEnabled();
+    if (m_connected) {
+        emit powerRequested(m_sagSavedUsbPower);
+        emit loadRequested(m_sagSavedLoadMa);
+    }
+}
+
+void BatteryDock::finishSagTest() {
+    stopSagTest();
+    updateSagResultLabel();
+}
+
+void BatteryDock::cancelSagTest() {
+    if (!m_sagActive) {
+        return;
+    }
+    stopSagTest();
+    m_sagResults.clear();
+    m_sagLabel->setText(tr("Sag test: stopped"));
 }
 
 void BatteryDock::setReadback(const BatteryReading& reading) {
-    if (reading.batteryMv == m_lastBatteryMv && reading.adcMv == m_lastAdcMv &&
-        reading.dropMv == m_lastDropMv) {
-        return;
+    const bool hasResistance = reading.resistanceMOhm >= 0;
+    const int reportedResistance =
+        hasResistance ? qBound(0, reading.resistanceMOhm, kMaxResistanceMohm) : 0;
+    const bool modelMatches =
+        (reading.ocvMv <= 0 || reading.ocvMv == m_restMv) &&
+        (!hasResistance || reportedResistance == m_resistanceBox->value());
+    if (m_modelPending && modelMatches) {
+        m_modelPending = false;
     }
-    m_lastBatteryMv = reading.batteryMv;
-    m_lastAdcMv = reading.adcMv;
-    m_lastDropMv = reading.dropMv;
-    m_batteryLabel->setText(tr("Battery: %1 mV").arg(reading.batteryMv));
-    m_adcLabel->setText(tr("ADC: %1 mV").arg(reading.adcMv));
-    m_dropLabel->setText(tr("Drop: %1 mV").arg(reading.dropMv));
-    if (reading.ocvMv > 0 && reading.ocvMv != m_restMv) {
-        m_restMv = reading.ocvMv;
-        updateRestLabel();
+    // Keep the selected model fixed during a sag test. Otherwise a stale
+    // reply can overwrite the controls before handleSagReading checks it.
+    if (!m_modelPending && !m_sagActive) {
+        if (reading.ocvMv > 0 && reading.ocvMv != m_restMv) {
+            m_restMv = reading.ocvMv;
+            updateRestLabel();
+        }
+        if (hasResistance && m_resistanceBox->value() != reportedResistance) {
+            const QSignalBlocker blocker(m_resistanceBox);
+            m_resistanceBox->setValue(reportedResistance);
+        }
+        syncModelSelection();
     }
-    // Move the slider to the loaded terminal voltage. The blocker stops this
-    // move from sending the loaded value back as a new rest voltage.
-    if (m_slider->isEnabled() && !m_slider->isSliderDown() &&
-        m_slider->value() != reading.batteryMv) {
-        const QSignalBlocker blocker(m_slider);
-        m_slider->setValue(reading.batteryMv);
-    }
-    const QString sample =
-        QStringLiteral("%1  %2 / %3 mV")
-            .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")))
-            .arg(reading.batteryMv)
-            .arg(reading.adcMv);
-    m_samples->insertItem(0, sample);
-    while (m_samples->count() > kMaxSamples) {
-        delete m_samples->takeItem(m_samples->count() - 1);
+    if (reading.batteryMv != m_lastBatteryMv || reading.adcMv != m_lastAdcMv ||
+        reading.dropMv != m_lastDropMv) {
+        m_lastBatteryMv = reading.batteryMv;
+        m_lastAdcMv = reading.adcMv;
+        m_lastDropMv = reading.dropMv;
+        m_batteryLabel->setText(tr("Battery: %1 mV").arg(reading.batteryMv));
+        m_adcLabel->setText(tr("ADC: %1 mV").arg(reading.adcMv));
+        m_dropLabel->setText(tr("Drop: %1 mV").arg(reading.dropMv));
+        // Move the slider to the loaded terminal voltage. The blocker stops this
+        // move from sending the loaded value back as a new rest voltage.
+        if (!m_modelPending && m_slider->isEnabled() && !m_slider->isSliderDown() &&
+            m_slider->value() != reading.batteryMv) {
+            const QSignalBlocker blocker(m_slider);
+            m_slider->setValue(reading.batteryMv);
+        }
+        const QString sample =
+            QStringLiteral("%1  %2 / %3 mV")
+                .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")))
+                .arg(reading.batteryMv)
+                .arg(reading.adcMv);
+        m_samples->insertItem(0, sample);
+        while (m_samples->count() > kMaxSamples) {
+            delete m_samples->takeItem(m_samples->count() - 1);
+        }
     }
     updateSummary();
+    if (m_sagActive) {
+        handleSagReading(reading);
+    }
 }

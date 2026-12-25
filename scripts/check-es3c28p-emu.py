@@ -282,7 +282,8 @@ def battery_matches(fields: dict[str, str], adc: str, battery: str) -> bool:
             fields.get("battery_mv") == battery and
             fields.get("ocv_mv") == battery and
             fields.get("load_ma") == "0" and
-            fields.get("drop_mv") == "0")
+            fields.get("drop_mv") == "0" and
+            fields.get("resistance_mohm") == "150")
 
 
 def wait_battery_state(ctrl: Control, adc: str, battery: str,
@@ -667,6 +668,51 @@ def run_checks(args: argparse.Namespace, checks: Checks) -> int:
         reply = ctrl.cmd("part battery state")
         checks.check(battery_matches(parse_fields(reply), "1800", "3600"),
                      "battery state stays at 1800/3600 mV",
+                     f"got {reply!r}")
+
+        # Battery vs USB power: the same load drops the cell only on battery.
+        reply = ctrl.cmd("part battery input set:load-ma=355")
+        checks.check(reply == "ok", "battery load can be set to 355 mA",
+                     f"got {reply!r}")
+        reply = ctrl.cmd("part battery state")
+        fields = parse_fields(reply)
+        checks.check(fields.get("usb_power") == "false" and
+                     fields.get("load_ma") == "355" and
+                     fields.get("drop_mv") == "53" and
+                     fields.get("battery_mv") == "3547" and
+                     fields.get("adc_mv") == "1774",
+                     "battery power drops 3.6 V by 53 mV under 355 mA",
+                     f"got {reply!r}")
+        reply = ctrl.cmd("part battery input set:usb-power=1")
+        checks.check(reply == "ok", "battery USB power can be selected",
+                     f"got {reply!r}")
+        reply = ctrl.cmd("part battery state")
+        fields = parse_fields(reply)
+        checks.check(fields.get("usb_power") == "true" and
+                     fields.get("load_ma") == "0" and
+                     fields.get("drop_mv") == "0" and
+                     fields.get("battery_mv") == "3600" and
+                     fields.get("adc_mv") == "1800",
+                     "USB power removes the cell drop under 355 mA",
+                     f"got {reply!r}")
+        reply = ctrl.cmd("part battery input set:usb-power=0")
+        checks.check(reply == "ok", "battery power can be selected again",
+                     f"got {reply!r}")
+        reply = ctrl.cmd("part battery state")
+        fields = parse_fields(reply)
+        checks.check(fields.get("usb_power") == "false" and
+                     fields.get("load_ma") == "355" and
+                     fields.get("drop_mv") == "53" and
+                     fields.get("battery_mv") == "3547" and
+                     fields.get("adc_mv") == "1774",
+                     "battery power restores the stored 355 mA load drop",
+                     f"got {reply!r}")
+        reply = ctrl.cmd("part battery input set:load-ma=0")
+        checks.check(reply == "ok", "battery load can be cleared",
+                     f"got {reply!r}")
+        reply = wait_battery_state(ctrl, "1800", "3600")
+        checks.check(battery_matches(parse_fields(reply), "1800", "3600"),
+                     "battery state returns to 1800/3600 mV after the load test",
                      f"got {reply!r}")
 
         reply = ctrl.cmd("part clock")

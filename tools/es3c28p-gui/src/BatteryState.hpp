@@ -9,10 +9,12 @@ struct BatteryReading {
     int ocvMv = 0;
     int loadMa = 0;
     int dropMv = 0;
+    int resistanceMOhm = -1;
 };
 
 // Parse "ok adc_mv=<n> battery_mv=<n>" from `part battery state`, plus the
-// optional load fields ocv_mv, load_ma, and drop_mv from the newer part.
+// optional fields ocv_mv, load_ma, drop_mv, and resistance_mohm from the
+// newer part. resistanceMOhm stays -1 when the reply does not include it.
 inline bool parseBatteryState(const QString& line, BatteryReading* out) {
     const QStringList tokens = line.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     if (tokens.isEmpty() || tokens.first() != QStringLiteral("ok")) {
@@ -55,6 +57,10 @@ inline bool parseBatteryState(const QString& line, BatteryReading* out) {
             }
         } else if (token.startsWith(QStringLiteral("drop_mv="))) {
             if (!readValue(token, 8, 0, &reading.dropMv)) {
+                return false;
+            }
+        } else if (token.startsWith(QStringLiteral("resistance_mohm="))) {
+            if (!readValue(token, 16, 0, &reading.resistanceMOhm)) {
                 return false;
             }
         }

@@ -69,6 +69,7 @@ private slots:
     void onBatteryVoltageRequested(int mv);
     void onBatteryLoadRequested(int ma);
     void onBatteryResistanceRequested(int mohm);
+    void onBatteryPowerRequested(bool usbPower);
     void onAudioToneRequested(int hz);
     void onAudioMicMuteRequested(bool muted);
     void onStateTimeout();
@@ -105,6 +106,7 @@ private:
     void setState(SessionState state);
     void maybeFinishClose();
     void requestBatteryState();
+    void resendBatterySettings();
     void requestLedState();
     void requestAudioState();
     void startEmulator();

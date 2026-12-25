@@ -215,16 +215,19 @@ void testBatteryStateParsing() {
     CHECK(reading.adcMv == 1850);
     CHECK(reading.batteryMv == 3700);
     CHECK(reading.ocvMv == 0 && reading.loadMa == 0 && reading.dropMv == 0);
+    CHECK(reading.resistanceMOhm == -1);
 
     reading = {};
     CHECK(parseBatteryState(
-        QStringLiteral("ok battery_mv=3647 adc_mv=1824 ocv_mv=3700 load_ma=355 drop_mv=53"),
+        QStringLiteral(
+            "ok battery_mv=3647 adc_mv=1824 ocv_mv=3700 load_ma=355 drop_mv=53 resistance_mohm=200"),
         &reading));
     CHECK(reading.batteryMv == 3647);
     CHECK(reading.adcMv == 1824);
     CHECK(reading.ocvMv == 3700);
     CHECK(reading.loadMa == 355);
     CHECK(reading.dropMv == 53);
+    CHECK(reading.resistanceMOhm == 200);
 
     reading = {};
     CHECK(parseBatteryState(QStringLiteral("ok adc_mv=1850 battery_mv=3700 load_ma=0 drop_mv=0"),
@@ -237,6 +240,8 @@ void testBatteryStateParsing() {
                              &reading));
     CHECK(!parseBatteryState(QStringLiteral("ok adc_mv=1850 battery_mv=3700 ocv_mv=0"),
                              &reading));
+    CHECK(!parseBatteryState(
+        QStringLiteral("ok adc_mv=1850 battery_mv=3700 resistance_mohm=-1"), &reading));
 
     CHECK(!parseBatteryState(QStringLiteral("err no battery"), &reading));
     CHECK(!parseBatteryState(QStringLiteral("okay adc_mv=1850 battery_mv=3700"), &reading));
@@ -939,6 +944,14 @@ void testMacros() {
           QStringLiteral("part battery input set:voltage=3.60"));
     CHECK(Macros::batterySetCommand(1850) ==
           QStringLiteral("part battery input set:voltage=1.85"));
+    CHECK(Macros::batteryPowerCommand(true) ==
+          QStringLiteral("part battery input set:usb-power=1"));
+    CHECK(Macros::batteryPowerCommand(false) ==
+          QStringLiteral("part battery input set:usb-power=0"));
+    CHECK(Macros::batteryLoadCommand(40) ==
+          QStringLiteral("part battery input set:load-ma=40"));
+    CHECK(Macros::batteryLoadCommand(0) ==
+          QStringLiteral("part battery input set:load-ma=0"));
     CHECK(Macros::isReadyLine(QStringLiteral("STAGE: ready")));
     CHECK(Macros::isReadyLine(QStringLiteral("STAGE:  ready ")));
     CHECK(!Macros::isReadyLine(QStringLiteral("STAGE: boot")));

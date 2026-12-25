@@ -193,6 +193,7 @@ public:
     using FakeTcpServer::FakeTcpServer;
 
     bool hasCommand(const QString& command) const { return commands.contains(command); }
+    int commandCount(const QString& command) const { return commandLog.count(command); }
 
 private:
     QByteArray replyFor(const QString& command) const {
@@ -202,9 +203,22 @@ private:
             return QByteArrayLiteral("ok");
         }
         if (command == QStringLiteral("part battery state")) {
+            const int dropMv = m_batteryUsbPower
+                                   ? 0
+                                   : (m_batteryLoadMa * m_batteryResistanceMohm / 1000);
+            const int batteryMv = m_batteryOcvMv - dropMv;
+            const int adcMv = (batteryMv + 1) / 2;
+            const int loadMa = m_batteryUsbPower ? 0 : m_batteryLoadMa;
             return QStringLiteral(
-                       "ok battery_mv=3647 adc_mv=1824 ocv_mv=3700 load_ma=%1 drop_mv=53")
-                .arg(m_batteryLoadMa)
+                       "ok battery_mv=%1 adc_mv=%2 ocv_mv=%3 load_ma=%4 drop_mv=%5 "
+                       "usb_power=%6 resistance_mohm=%7")
+                .arg(batteryMv)
+                .arg(adcMv)
+                .arg(m_batteryOcvMv)
+                .arg(loadMa)
+                .arg(dropMv)
+                .arg(m_batteryUsbPower ? QStringLiteral("true") : QStringLiteral("false"))
+                .arg(m_batteryResistanceMohm)
                 .toUtf8();
         }
         if (command == QStringLiteral("part led state")) {
@@ -250,7 +264,21 @@ private:
             if (command.startsWith(loadPrefix)) {
                 m_batteryLoadMa = command.mid(loadPrefix.size()).toInt();
             }
+            const QString powerPrefix = QStringLiteral("part battery input set:usb-power=");
+            if (command.startsWith(powerPrefix)) {
+                m_batteryUsbPower = command.mid(powerPrefix.size()).toInt() != 0;
+            }
+            const QString voltagePrefix = QStringLiteral("part battery input set:voltage=");
+            if (command.startsWith(voltagePrefix)) {
+                m_batteryOcvMv = int(command.mid(voltagePrefix.size()).toDouble() * 1000.0 + 0.5);
+            }
+            const QString resistancePrefix =
+                QStringLiteral("part battery input set:resistance-mohm=");
+            if (command.startsWith(resistancePrefix)) {
+                m_batteryResistanceMohm = command.mid(resistancePrefix.size()).toInt();
+            }
             commands.insert(command);
+            commandLog.append(command);
             socket->write(replyFor(command) + QByteArrayLiteral("\n"));
             socket->flush();
         }
@@ -258,7 +286,11 @@ private:
 
     QByteArray m_buffer;
     QSet<QString> commands;
+    QStringList commandLog;
     int m_batteryLoadMa = 0;
+    int m_batteryOcvMv = 3700;
+    int m_batteryResistanceMohm = 150;
+    bool m_batteryUsbPower = true;
 };
 
 class FakeUartServer : public FakeTcpServer {
@@ -600,6 +632,10 @@ int main(int argc, char** argv) {
                startControl.hasCommand(QStringLiteral("part display input redraw")) &&
                startControl.hasCommand(QStringLiteral("part display render")) &&
                startControl.hasCommand(QStringLiteral("part battery state")) &&
+               startControl.hasCommand(QStringLiteral("part battery input set:usb-power=1")) &&
+               startControl.hasCommand(QStringLiteral("part battery input set:voltage=3.70")) &&
+               startControl.hasCommand(QStringLiteral("part battery input set:resistance-mohm=150")) &&
+               startControl.hasCommand(QStringLiteral("part battery input set:load-ma=0")) &&
                startControl.hasCommand(QStringLiteral("part led state")) &&
                startControl.hasCommand(QStringLiteral("part codec state")) &&
                startControl.hasCommand(QStringLiteral("ping")) &&
@@ -618,7 +654,7 @@ int main(int argc, char** argv) {
     CHECK(waitUntil([&] {
         return cardSummary(audioCard) == QStringLiteral("silent · -99 dBFS · 0.0 dB · unmuted") &&
                cardSummary(ledCard) == QStringLiteral("no frame · - · frames 0") &&
-               cardSummary(batteryCard) == QStringLiteral("USB power · 3647 mV · ADC 1824 mV · 0 mA") &&
+               cardSummary(batteryCard) == QStringLiteral("USB power · 3700 mV · ADC 1850 mV · 0 mA") &&
                cardSummary(radioCard) == QStringLiteral("SoftAP myssid · BLE ELF passed") &&
                cardSummary(displayCard) == QStringLiteral("240×320 · no frame") &&
                cardSummary(touchCard) == QStringLiteral("- · - ms") &&
@@ -985,31 +1021,40 @@ int main(int argc, char** argv) {
         batteryCard->findChild<QComboBox*>(QStringLiteral("BatteryPowerBox"));
     QComboBox* modelBox =
         batteryCard->findChild<QComboBox*>(QStringLiteral("BatteryModelBox"));
+    QPushButton* sagButton =
+        batteryCard->findChild<QPushButton*>(QStringLiteral("BatterySagTestButton"));
+    QLabel* sagLabel =
+        batteryCard->findChild<QLabel*>(QStringLiteral("BatterySagResult"));
     CHECK(batterySlider != nullptr);
     CHECK(resistanceBox != nullptr);
     CHECK(idleButton != nullptr);
     CHECK(wifiButton != nullptr);
     CHECK(powerBox != nullptr && powerBox->count() == 2);
     CHECK(modelBox != nullptr && modelBox->count() == 5);
+    CHECK(sagButton != nullptr);
+    CHECK(sagLabel != nullptr);
+    CHECK(sagLabel && sagLabel->text() == QStringLiteral("Sag test: not run"));
     if (powerBox) {
         CHECK(powerBox->currentText() == QStringLiteral("USB powered"));
-        powerBox->setCurrentIndex(1);
-        CHECK(cardSummary(batteryCard).startsWith(QStringLiteral("Battery · ")));
-        powerBox->setCurrentIndex(0);
-        CHECK(cardSummary(batteryCard).startsWith(QStringLiteral("USB power · ")));
+        CHECK(waitUntil([&] {
+            return startControl.hasCommand(
+                QStringLiteral("part battery input set:usb-power=1"));
+        }));
     }
     CHECK(waitUntil([&] {
-        return widgetHasText(batteryCard, QStringLiteral("Battery: 3647 mV")) &&
-               widgetHasText(batteryCard, QStringLiteral("ADC: 1824 mV")) &&
-               widgetHasText(batteryCard, QStringLiteral("Drop: 53 mV")) &&
+        return widgetHasText(batteryCard, QStringLiteral("Battery: 3700 mV")) &&
+               widgetHasText(batteryCard, QStringLiteral("ADC: 1850 mV")) &&
+               widgetHasText(batteryCard, QStringLiteral("Drop: 0 mV")) &&
                widgetHasText(batteryCard, QStringLiteral("Rest: 3.70 V (3700 mV)")) &&
-               batterySlider && batterySlider->value() == 3647;
+               batterySlider && batterySlider->value() == 3700;
     }));
     if (modelBox) {
         modelBox->setCurrentIndex(1);
         CHECK(waitUntil([&] {
             return startControl.hasCommand(
-                QStringLiteral("part battery input set:voltage=4.20"));
+                       QStringLiteral("part battery input set:voltage=4.20")) &&
+                   modelBox->currentIndex() == 1 &&
+                   widgetHasText(batteryCard, QStringLiteral("Rest: 4.20 V (4200 mV)"));
         }));
     }
     if (wifiButton) {
@@ -1017,7 +1062,35 @@ int main(int argc, char** argv) {
         CHECK(waitUntil([&] {
             return startControl.hasCommand(
                        QStringLiteral("part battery input set:load-ma=355")) &&
-                   cardSummary(batteryCard).endsWith(QStringLiteral("355 mA"));
+                   cardSummary(batteryCard) ==
+                       QStringLiteral("USB power · 4200 mV · ADC 2100 mV · 355 mA") &&
+                   widgetHasText(batteryCard, QStringLiteral("Drop: 0 mV"));
+        }));
+    }
+    if (powerBox) {
+        // Battery power makes the cell carry the 355 mA load and the drop.
+        powerBox->setCurrentIndex(1);
+        CHECK(waitUntil([&] {
+            return startControl.hasCommand(
+                       QStringLiteral("part battery input set:usb-power=0")) &&
+                   cardSummary(batteryCard) ==
+                       QStringLiteral("Battery · 4147 mV · ADC 2074 mV · 355 mA") &&
+                   widgetHasText(batteryCard, QStringLiteral("Battery: 4147 mV")) &&
+                   widgetHasText(batteryCard, QStringLiteral("ADC: 2074 mV")) &&
+                   widgetHasText(batteryCard, QStringLiteral("Drop: 53 mV")) &&
+                   batterySlider && batterySlider->value() == 4147;
+        }));
+        // USB power supplies the load, so the cell returns to rest.
+        powerBox->setCurrentIndex(0);
+        CHECK(waitUntil([&] {
+            return startControl.hasCommand(
+                       QStringLiteral("part battery input set:usb-power=1")) &&
+                   cardSummary(batteryCard) ==
+                       QStringLiteral("USB power · 4200 mV · ADC 2100 mV · 355 mA") &&
+                   widgetHasText(batteryCard, QStringLiteral("Battery: 4200 mV")) &&
+                   widgetHasText(batteryCard, QStringLiteral("ADC: 2100 mV")) &&
+                   widgetHasText(batteryCard, QStringLiteral("Drop: 0 mV")) &&
+                   batterySlider && batterySlider->value() == 4200;
         }));
     }
     if (idleButton) {
@@ -1031,10 +1104,46 @@ int main(int argc, char** argv) {
         resistanceBox->setValue(200);
         CHECK(waitUntil([&] {
             return startControl.hasCommand(
-                QStringLiteral("part battery input set:resistance-mohm=200"));
+                       QStringLiteral("part battery input set:resistance-mohm=200")) &&
+                   modelBox && modelBox->currentText() == QStringLiteral("Custom");
         }));
     }
-    CHECK(modelBox && modelBox->currentText() == QStringLiteral("Custom"));
+
+    // Sag test applies load steps on Battery power, shows measured drop and
+    // internal resistance, then restores the saved Power and load.
+    if (sagButton && sagLabel && powerBox && modelBox && resistanceBox) {
+        CHECK(sagButton->isEnabled());
+        const int load160Count = startControl.commandCount(
+            QStringLiteral("part battery input set:load-ma=160"));
+        const int load355Count = startControl.commandCount(
+            QStringLiteral("part battery input set:load-ma=355"));
+        sagButton->click();
+        CHECK(!sagButton->isEnabled());
+        CHECK(sagLabel->text() == QStringLiteral("Sag test: running 40 mA..."));
+        CHECK(waitUntil([&] {
+            return sagLabel->text() ==
+                       QStringLiteral("Sag test: 3 load steps\n"
+                                      "40 mA: drop 8 mV, 200 mOhm\n"
+                                      "160 mA: drop 32 mV, 200 mOhm\n"
+                                      "355 mA: drop 71 mV, 200 mOhm") &&
+                   startControl.commandCount(
+                       QStringLiteral("part battery input set:load-ma=160")) ==
+                       load160Count + 1 &&
+                   startControl.commandCount(
+                       QStringLiteral("part battery input set:load-ma=355")) ==
+                       load355Count + 1 &&
+                   powerBox->currentIndex() == 0 && powerBox->isEnabled() &&
+                   sagButton->isEnabled() &&
+                   startControl.hasCommand(
+                       QStringLiteral("part battery input set:usb-power=0")) &&
+                   cardSummary(batteryCard) ==
+                       QStringLiteral("USB power · 4200 mV · ADC 2100 mV · 40 mA") &&
+                   widgetHasText(batteryCard, QStringLiteral("Battery: 4200 mV")) &&
+                   widgetHasText(batteryCard, QStringLiteral("Drop: 0 mV")) &&
+                   widgetHasText(batteryCard, QStringLiteral("Load: 40 mA"));
+        }));
+        CHECK(modelBox->currentText() == QStringLiteral("Custom"));
+    }
 
     // BatteryDock reset restores all controls and the rest label even when the
     // slider does not move during reset.
@@ -1052,19 +1161,60 @@ int main(int argc, char** argv) {
         CHECK(dockSlider != nullptr && dockResistance != nullptr &&
               dockModel != nullptr && dockPower != nullptr);
         if (dockSlider && dockResistance && dockModel && dockPower) {
+            // A pending model change keeps the selected controls and Custom
+            // through an older state reply.
             dockModel->setCurrentIndex(1);
             CHECK(dockSlider->value() == 4200);
             CHECK(dockResistance->value() == 150);
+            CHECK(dock.restMv() == 4200);
+            CHECK(dock.resistanceMOhm() == 150);
             dockSlider->setValue(3700);
             CHECK(dockModel->currentText() == QStringLiteral("Custom"));
+            CHECK(dock.restMv() == 3700);
             BatteryReading reading;
             reading.batteryMv = 3700;
             reading.adcMv = 1850;
             reading.ocvMv = 4200;
             reading.dropMv = 0;
+            reading.resistanceMOhm = 150;
             dock.setReadback(reading);
-            CHECK(widgetHasText(&dock, QStringLiteral("Rest: 4.20 V (4200 mV)")));
+            CHECK(widgetHasText(&dock, QStringLiteral("Rest: 3.70 V (3700 mV)")));
             CHECK(dockSlider->value() == 3700);
+            CHECK(dockModel->currentText() == QStringLiteral("Custom"));
+            CHECK(dock.restMv() == 3700);
+            reading.ocvMv = 3700;
+            dock.setReadback(reading);
+            CHECK(dockModel->currentIndex() == 0);
+            // A transient reply with old resistance does not make a newly
+            // selected model preset show Custom.
+            dockModel->setCurrentIndex(3);
+            CHECK(dockResistance->value() == 500);
+            reading.resistanceMOhm = 150;
+            dock.setReadback(reading);
+            CHECK(dockResistance->value() == 500);
+            CHECK(dockModel->currentIndex() == 3);
+            CHECK(dock.resistanceMOhm() == 500);
+            reading.resistanceMOhm = 500;
+            dock.setReadback(reading);
+            CHECK(dockModel->currentIndex() == 3);
+            // Reported resistance and rest voltage sync the controls and
+            // model selector to the matching preset or Custom.
+            reading.batteryMv = 4200;
+            reading.adcMv = 2100;
+            reading.ocvMv = 4200;
+            reading.resistanceMOhm = 200;
+            dock.setReadback(reading);
+            CHECK(dockResistance->value() == 200);
+            CHECK(dockModel->currentText() == QStringLiteral("Custom"));
+            CHECK(widgetHasText(&dock, QStringLiteral("Rest: 4.20 V (4200 mV)")));
+            reading.batteryMv = 3700;
+            reading.adcMv = 1850;
+            reading.ocvMv = 3700;
+            reading.resistanceMOhm = 500;
+            dock.setReadback(reading);
+            CHECK(dockResistance->value() == 500);
+            CHECK(dockModel->currentIndex() == 3);
+            CHECK(widgetHasText(&dock, QStringLiteral("Rest: 3.70 V (3700 mV)")));
             dockPower->setCurrentIndex(1);
             dockResistance->setValue(200);
             dock.reset();
@@ -1074,6 +1224,194 @@ int main(int argc, char** argv) {
             CHECK(dockResistance->value() == 150);
             CHECK(widgetHasText(&dock, QStringLiteral("Rest: 3.70 V (3700 mV)")));
             CHECK(cardSummary(&dock) == QStringLiteral("Press Start"));
+        }
+    }
+    // Sag test restores the saved Power and load on timeout and disconnect.
+    {
+        BatteryDock sagDock;
+        sagDock.setConnected(true);
+        QComboBox* sagPower =
+            sagDock.findChild<QComboBox*>(QStringLiteral("BatteryPowerBox"));
+        QSlider* sagLoad =
+            sagDock.findChild<QSlider*>(QStringLiteral("BatteryLoadSlider"));
+        QPushButton* sagRun = sagDock.findChild<QPushButton*>(
+            QStringLiteral("BatterySagTestButton"));
+        QLabel* sagResult =
+            sagDock.findChild<QLabel*>(QStringLiteral("BatterySagResult"));
+        CHECK(sagPower != nullptr && sagLoad != nullptr && sagRun != nullptr &&
+              sagResult != nullptr);
+        if (sagPower && sagLoad && sagRun && sagResult) {
+            sagPower->setCurrentIndex(1);
+            sagLoad->setValue(85);
+            QList<int> timeoutLoads;
+            QList<bool> timeoutPowers;
+            QObject::connect(&sagDock, &BatteryDock::loadRequested,
+                             [&](int ma) { timeoutLoads.append(ma); });
+            QObject::connect(&sagDock, &BatteryDock::powerRequested,
+                             [&](bool usb) { timeoutPowers.append(usb); });
+            sagRun->click();
+            CHECK(!sagRun->isEnabled());
+            CHECK(sagResult->text() == QStringLiteral("Sag test: running 40 mA..."));
+            CHECK(sagLoad->value() == 40);
+            CHECK(widgetHasText(&sagDock, QStringLiteral("Load: 40 mA")));
+            timeoutLoads.clear();
+            timeoutPowers.clear();
+            CHECK(QMetaObject::invokeMethod(&sagDock, "onSagTestTimeout",
+                                            Qt::DirectConnection));
+            CHECK(sagResult->text() == QStringLiteral("Sag test: timed out"));
+            CHECK((timeoutLoads == QList<int>{85}));
+            CHECK((timeoutPowers == QList<bool>{false}));
+            CHECK(sagPower->currentIndex() == 1);
+            CHECK(sagLoad->value() == 85);
+            CHECK(widgetHasText(&sagDock, QStringLiteral("Load: 85 mA")));
+            CHECK(sagRun->isEnabled());
+            // A disconnect in the middle stops the test and restores the
+            // controls for the next connection.
+            sagRun->click();
+            CHECK(sagLoad->value() == 40);
+            sagDock.setConnected(false);
+            CHECK(sagResult->text() == QStringLiteral("Sag test: stopped"));
+            CHECK(sagPower->currentIndex() == 1);
+            CHECK(sagLoad->value() == 85);
+            CHECK(widgetHasText(&sagDock, QStringLiteral("Load: 85 mA")));
+            CHECK(!sagRun->isEnabled());
+            sagDock.setConnected(true);
+            CHECK(sagRun->isEnabled());
+        }
+    }
+    // Sag test sends the selected model values, ignores stale replies, records
+    // all three steps, restores Power and load with commands, and reset stops
+    // a running test.
+    {
+        BatteryDock flowDock;
+        flowDock.setConnected(true);
+        QComboBox* flowPower =
+            flowDock.findChild<QComboBox*>(QStringLiteral("BatteryPowerBox"));
+        QComboBox* flowModel =
+            flowDock.findChild<QComboBox*>(QStringLiteral("BatteryModelBox"));
+        QSlider* flowLoad =
+            flowDock.findChild<QSlider*>(QStringLiteral("BatteryLoadSlider"));
+        QSpinBox* flowResistance =
+            flowDock.findChild<QSpinBox*>(QStringLiteral("BatteryResistanceBox"));
+        QPushButton* flowRun =
+            flowDock.findChild<QPushButton*>(QStringLiteral("BatterySagTestButton"));
+        QLabel* flowResult =
+            flowDock.findChild<QLabel*>(QStringLiteral("BatterySagResult"));
+        CHECK(flowPower && flowModel && flowLoad && flowResistance && flowRun && flowResult);
+        if (flowPower && flowModel && flowLoad && flowResistance && flowRun && flowResult) {
+            QList<int> loads;
+            QList<int> voltages;
+            QList<int> resistances;
+            QList<bool> powers;
+            QObject::connect(&flowDock, &BatteryDock::loadRequested,
+                             [&](int ma) { loads.append(ma); });
+            QObject::connect(&flowDock, &BatteryDock::voltageRequested,
+                             [&](int mv) { voltages.append(mv); });
+            QObject::connect(&flowDock, &BatteryDock::resistanceRequested,
+                             [&](int mohm) { resistances.append(mohm); });
+            QObject::connect(&flowDock, &BatteryDock::powerRequested,
+                             [&](bool usb) { powers.append(usb); });
+            flowPower->setCurrentIndex(1);
+            flowLoad->setValue(85);
+            flowModel->setCurrentIndex(1);
+            flowResistance->setValue(200);
+            loads.clear();
+            voltages.clear();
+            resistances.clear();
+            powers.clear();
+            flowRun->click();
+            CHECK(!flowRun->isEnabled());
+            CHECK((loads == QList<int>{0, 40}));
+            CHECK((voltages == QList<int>{4200}));
+            CHECK((resistances == QList<int>{200}));
+            CHECK((powers == QList<bool>{false}));
+            // Stale replies with the wrong load, rest voltage, or resistance
+            // do not become a test step.
+            BatteryReading reading;
+            reading.batteryMv = 4129;
+            reading.adcMv = 2065;
+            reading.ocvMv = 4200;
+            reading.loadMa = 160;
+            reading.dropMv = 71;
+            reading.resistanceMOhm = 200;
+            flowDock.setReadback(reading);
+            CHECK(flowResult->text() == QStringLiteral("Sag test: running 40 mA..."));
+            reading.loadMa = 40;
+            reading.ocvMv = 4100;
+            flowDock.setReadback(reading);
+            CHECK(flowResult->text() == QStringLiteral("Sag test: running 40 mA..."));
+            reading.ocvMv = 4200;
+            reading.resistanceMOhm = 150;
+            flowDock.setReadback(reading);
+            CHECK(flowResult->text() == QStringLiteral("Sag test: running 40 mA..."));
+            reading = BatteryReading{};
+            reading.batteryMv = 4192;
+            reading.adcMv = 2096;
+            reading.ocvMv = 4200;
+            reading.loadMa = 40;
+            reading.dropMv = 8;
+            reading.resistanceMOhm = 200;
+            flowDock.setReadback(reading);
+            CHECK(flowResult->text() == QStringLiteral("Sag test: running 160 mA..."));
+            CHECK(QMetaObject::invokeMethod(&flowDock, "onSagStepTimeout",
+                                            Qt::DirectConnection));
+            CHECK(loads.last() == 160);
+            // A part reply without the optional model fields uses drop_mv.
+            reading = BatteryReading{};
+            reading.batteryMv = 4168;
+            reading.adcMv = 2084;
+            reading.loadMa = 160;
+            reading.dropMv = 32;
+            reading.resistanceMOhm = -1;
+            flowDock.setReadback(reading);
+            CHECK(flowResult->text() == QStringLiteral("Sag test: running 355 mA..."));
+            CHECK(QMetaObject::invokeMethod(&flowDock, "onSagStepTimeout",
+                                            Qt::DirectConnection));
+            CHECK(loads.last() == 355);
+            reading = BatteryReading{};
+            reading.batteryMv = 4129;
+            reading.adcMv = 2065;
+            reading.ocvMv = 4200;
+            reading.loadMa = 355;
+            reading.dropMv = 71;
+            reading.resistanceMOhm = 200;
+            flowDock.setReadback(reading);
+            CHECK(flowResult->text() ==
+                  QStringLiteral("Sag test: 3 load steps\n"
+                                 "40 mA: drop 8 mV, 200 mOhm\n"
+                                 "160 mA: drop 32 mV, 200 mOhm\n"
+                                 "355 mA: drop 71 mV, 200 mOhm"));
+            CHECK(flowRun->isEnabled());
+            CHECK(flowPower->currentIndex() == 1);
+            CHECK(flowLoad->value() == 85);
+            CHECK(widgetHasText(&flowDock, QStringLiteral("Load: 85 mA")));
+            CHECK((loads == QList<int>{0, 40, 160, 355, 85}));
+            CHECK((voltages == QList<int>{4200}));
+            CHECK((resistances == QList<int>{200}));
+            CHECK((powers == QList<bool>{false, false}));
+            // Reset stops a running test and clears the result label and controls.
+            flowRun->click();
+            CHECK(!flowRun->isEnabled());
+            flowDock.reset();
+            CHECK(!flowRun->isEnabled());
+            CHECK(flowResult->text() == QStringLiteral("Sag test: not run"));
+            CHECK(flowPower->currentIndex() == 0);
+            CHECK(flowLoad->value() == 0);
+            CHECK(flowResistance->value() == 150);
+        }
+    }
+    // A disconnected card cannot start a sag test.
+    {
+        BatteryDock offlineDock;
+        QPushButton* offlineRun =
+            offlineDock.findChild<QPushButton*>(QStringLiteral("BatterySagTestButton"));
+        QLabel* offlineResult =
+            offlineDock.findChild<QLabel*>(QStringLiteral("BatterySagResult"));
+        CHECK(offlineRun && offlineResult);
+        if (offlineRun && offlineResult) {
+            CHECK(!offlineRun->isEnabled());
+            offlineRun->click();
+            CHECK(offlineResult->text() == QStringLiteral("Sag test: not run"));
         }
     }
     // Wire animation timer runs while a wire is held or pulsing, and stops
@@ -1122,21 +1460,46 @@ int main(int argc, char** argv) {
         &window, "onControlCommandReply", Qt::DirectConnection,
         Q_ARG(QString, QStringLiteral("part battery state")),
         Q_ARG(QString, QStringLiteral(
-                       "ok battery_mv=3700 adc_mv=1850 ocv_mv=3700 load_ma=0 drop_mv=0"))));
+                       "ok battery_mv=4200 adc_mv=2100 ocv_mv=4200 load_ma=0 drop_mv=0 "
+                       "usb_power=true resistance_mohm=200"))));
     CHECK(wires->isActive(QStringLiteral("battery")));
 
     // Reset chip, Restart + ready, and EN low return the battery wire to the
-    // default state and keep readback from relighting it.
+    // default state and keep readback from relighting it. Reset, EN high, and
+    // Restart + ready resend the selected model and Power setting.
     QAction* resetChipAction = window.findChild<QAction*>(QStringLiteral("ResetChipAction"));
     CHECK(resetChipAction != nullptr);
     if (resetChipAction) {
+        const int voltageCount =
+            startControl.commandCount(QStringLiteral("part battery input set:voltage=4.20"));
+        const int resistanceCount =
+            startControl.commandCount(QStringLiteral("part battery input set:resistance-mohm=200"));
+        const int powerCount =
+            startControl.commandCount(QStringLiteral("part battery input set:usb-power=1"));
+        const int loadCount =
+            startControl.commandCount(QStringLiteral("part battery input set:load-ma=0"));
         resetChipAction->trigger();
         CHECK(!wires->isActive(QStringLiteral("battery")));
+        CHECK(waitUntil([&] {
+            return startControl.hasCommand(QStringLiteral("reset")) &&
+                   startControl.commandCount(
+                       QStringLiteral("part battery input set:voltage=4.20")) == voltageCount + 1 &&
+                   startControl.commandCount(
+                       QStringLiteral("part battery input set:resistance-mohm=200")) ==
+                       resistanceCount + 1 &&
+                   startControl.commandCount(
+                       QStringLiteral("part battery input set:usb-power=1")) ==
+                       powerCount + 1 &&
+                   startControl.commandCount(
+                       QStringLiteral("part battery input set:load-ma=0")) ==
+                       loadCount + 1;
+        }));
         CHECK(QMetaObject::invokeMethod(
             &window, "onControlCommandReply", Qt::DirectConnection,
             Q_ARG(QString, QStringLiteral("part battery state")),
             Q_ARG(QString, QStringLiteral(
-                           "ok battery_mv=3600 adc_mv=1800 ocv_mv=3600 load_ma=0 drop_mv=0"))));
+                           "ok battery_mv=3600 adc_mv=1800 ocv_mv=3600 load_ma=0 drop_mv=0 "
+                           "usb_power=true resistance_mohm=200"))));
         CHECK(!wires->isActive(QStringLiteral("battery")));
     }
     enLowAction->trigger();
@@ -1145,17 +1508,67 @@ int main(int argc, char** argv) {
         &window, "onControlCommandReply", Qt::DirectConnection,
         Q_ARG(QString, QStringLiteral("part battery state")),
         Q_ARG(QString, QStringLiteral(
-                       "ok battery_mv=3550 adc_mv=1775 ocv_mv=3550 load_ma=0 drop_mv=0"))));
+                       "ok battery_mv=3550 adc_mv=1775 ocv_mv=3550 load_ma=0 drop_mv=0 "
+                       "usb_power=true resistance_mohm=200"))));
     CHECK(!wires->isActive(QStringLiteral("battery")));
+    if (modelBox) {
+        const int voltageCount =
+            startControl.commandCount(QStringLiteral("part battery input set:voltage=3.70"));
+        const int resistanceCount =
+            startControl.commandCount(QStringLiteral("part battery input set:resistance-mohm=500"));
+        modelBox->setCurrentIndex(3);
+        CHECK(waitUntil([&] {
+            return startControl.commandCount(
+                       QStringLiteral("part battery input set:voltage=3.70")) == voltageCount + 1 &&
+                   startControl.commandCount(
+                       QStringLiteral("part battery input set:resistance-mohm=500")) ==
+                       resistanceCount + 1 &&
+                   modelBox->currentIndex() == 3;
+        }));
+    }
+    const int enVoltageCount =
+        startControl.commandCount(QStringLiteral("part battery input set:voltage=3.70"));
+    const int enResistanceCount =
+        startControl.commandCount(QStringLiteral("part battery input set:resistance-mohm=500"));
+    const int enPowerCount =
+        startControl.commandCount(QStringLiteral("part battery input set:usb-power=1"));
     enHighAction->trigger();
+    CHECK(waitUntil([&] {
+        return startControl.hasCommand(QStringLiteral("en high")) &&
+               startControl.commandCount(
+                   QStringLiteral("part battery input set:voltage=3.70")) == enVoltageCount + 1 &&
+               startControl.commandCount(
+                   QStringLiteral("part battery input set:resistance-mohm=500")) ==
+                   enResistanceCount + 1 &&
+               startControl.commandCount(
+                   QStringLiteral("part battery input set:usb-power=1")) ==
+                   enPowerCount + 1;
+    }));
     CHECK(QMetaObject::invokeMethod(
         &window, "onControlCommandReply", Qt::DirectConnection,
         Q_ARG(QString, QStringLiteral("part battery state")),
         Q_ARG(QString, QStringLiteral(
-                       "ok battery_mv=3540 adc_mv=1770 ocv_mv=3540 load_ma=0 drop_mv=0"))));
+                       "ok battery_mv=3540 adc_mv=1770 ocv_mv=3540 load_ma=0 drop_mv=0 "
+                       "usb_power=true resistance_mohm=500"))));
     CHECK(wires->isActive(QStringLiteral("battery")));
+    const int readyVoltageCount =
+        startControl.commandCount(QStringLiteral("part battery input set:voltage=3.54"));
+    const int readyResistanceCount =
+        startControl.commandCount(QStringLiteral("part battery input set:resistance-mohm=500"));
+    const int readyPowerCount =
+        startControl.commandCount(QStringLiteral("part battery input set:usb-power=1"));
     macroResetAction->trigger();
     CHECK(!wires->isActive(QStringLiteral("battery")));
+    CHECK(waitUntil([&] {
+        return startControl.commandCount(
+                   QStringLiteral("part battery input set:voltage=3.54")) == readyVoltageCount + 1 &&
+               startControl.commandCount(
+                   QStringLiteral("part battery input set:resistance-mohm=500")) ==
+                   readyResistanceCount + 1 &&
+               startControl.commandCount(
+                   QStringLiteral("part battery input set:usb-power=1")) ==
+                   readyPowerCount + 1;
+    }));
     CHECK(QMetaObject::invokeMethod(&window, "onUartLine", Qt::DirectConnection,
                                     Q_ARG(QString, QStringLiteral("STAGE: ready"))));
     CHECK(logEdit->toPlainText().contains(QStringLiteral("[gui] macro: reset ready")));
@@ -1293,6 +1706,10 @@ int main(int argc, char** argv) {
                attachControl.hasCommand(QStringLiteral("part display input redraw")) &&
                attachControl.hasCommand(QStringLiteral("part display render")) &&
                attachControl.hasCommand(QStringLiteral("part battery state")) &&
+               attachControl.hasCommand(QStringLiteral("part battery input set:usb-power=1")) &&
+               attachControl.hasCommand(QStringLiteral("part battery input set:voltage=3.70")) &&
+               attachControl.hasCommand(QStringLiteral("part battery input set:resistance-mohm=150")) &&
+               attachControl.hasCommand(QStringLiteral("part battery input set:load-ma=0")) &&
                attachControl.hasCommand(QStringLiteral("part led state")) &&
                attachControl.hasCommand(QStringLiteral("part codec state")) &&
                stageLabel->text() == QStringLiteral("Stage: ready") &&
@@ -1302,6 +1719,70 @@ int main(int argc, char** argv) {
     CHECK(powerBox && powerBox->currentIndex() == 0);
     CHECK(modelBox && modelBox->currentIndex() == 0);
     CHECK(resistanceBox && resistanceBox->value() == 150);
+    if (modelBox && batterySlider && resistanceBox) {
+        const int voltageCount =
+            attachControl.commandCount(QStringLiteral("part battery input set:voltage=3.00"));
+        const int resistanceCount =
+            attachControl.commandCount(QStringLiteral("part battery input set:resistance-mohm=150"));
+        modelBox->setCurrentIndex(2);
+        CHECK(waitUntil([&] {
+            return attachControl.commandCount(
+                       QStringLiteral("part battery input set:voltage=3.00")) == voltageCount + 1 &&
+                   attachControl.commandCount(
+                       QStringLiteral("part battery input set:resistance-mohm=150")) ==
+                       resistanceCount &&
+                   modelBox->currentIndex() == 2 &&
+                   batterySlider->value() == 3000;
+        }));
+        if (powerBox) {
+            const int batteryPowerCount = attachControl.commandCount(
+                QStringLiteral("part battery input set:usb-power=0"));
+            powerBox->setCurrentIndex(1);
+            CHECK(waitUntil([&] {
+                return attachControl.commandCount(
+                           QStringLiteral("part battery input set:usb-power=0")) ==
+                       batteryPowerCount + 1;
+            }));
+        }
+        if (batteryLoadSlider) {
+            const int loadCount = attachControl.commandCount(
+                QStringLiteral("part battery input set:load-ma=40"));
+            batteryLoadSlider->setValue(40);
+            CHECK(waitUntil([&] {
+                return attachControl.commandCount(
+                           QStringLiteral("part battery input set:load-ma=40")) ==
+                       loadCount + 1;
+            }));
+        }
+        // Control reconnect keeps the selected model, Power setting, and load,
+        // and resends their values.
+        const int reconnectPowerCount = attachControl.commandCount(
+            QStringLiteral("part battery input set:usb-power=0"));
+        const int reconnectLoadCount = attachControl.commandCount(
+            QStringLiteral("part battery input set:load-ma=40"));
+        CHECK(QMetaObject::invokeMethod(&window, "onControlConnected", Qt::DirectConnection,
+                                        Q_ARG(bool, false)));
+        CHECK(QMetaObject::invokeMethod(&window, "onControlConnected", Qt::DirectConnection,
+                                        Q_ARG(bool, true)));
+        CHECK(waitUntil([&] {
+            return attachControl.commandCount(
+                       QStringLiteral("part battery input set:voltage=3.00")) == voltageCount + 2 &&
+                   attachControl.commandCount(
+                       QStringLiteral("part battery input set:resistance-mohm=150")) ==
+                       resistanceCount + 1 &&
+                   attachControl.commandCount(
+                       QStringLiteral("part battery input set:usb-power=0")) ==
+                       reconnectPowerCount + 1 &&
+                   attachControl.commandCount(
+                       QStringLiteral("part battery input set:load-ma=40")) ==
+                       reconnectLoadCount + 1 &&
+                   modelBox->currentIndex() == 2 &&
+                   batterySlider->value() == 3000 &&
+                   powerBox && powerBox->currentIndex() == 1 &&
+                   batteryLoadSlider && batteryLoadSlider->value() == 40 &&
+                   wires->isActive(QStringLiteral("battery"));
+        }));
+    }
     CHECK(!startAction->isEnabled());
     CHECK(stopAction->isEnabled());
     {

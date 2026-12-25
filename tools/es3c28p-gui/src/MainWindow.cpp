@@ -615,6 +615,8 @@ void MainWindow::setupUi() {
             &MainWindow::onBatteryLoadRequested);
     connect(m_batteryDock, &BatteryDock::resistanceRequested, this,
             &MainWindow::onBatteryResistanceRequested);
+    connect(m_batteryDock, &BatteryDock::powerRequested, this,
+            &MainWindow::onBatteryPowerRequested);
     connect(m_canvas, &DisplayCanvas::touchDown, this, &MainWindow::onTouchDown);
     connect(m_canvas, &DisplayCanvas::touchMove, this, &MainWindow::onTouchMove);
     connect(m_canvas, &DisplayCanvas::touchUp, this, &MainWindow::onTouchUp);
@@ -1512,6 +1514,7 @@ void MainWindow::onResetClicked() {
     sendControl(QStringLiteral("reset"));
     appendLogLine(tr("[gui] reset"), true);
     clearBatteryWire(true);
+    resendBatterySettings();
     if (m_wires) {
         m_wires->pulse(QStringLiteral("display"));
     }
@@ -1527,7 +1530,7 @@ void MainWindow::onEnHighClicked() {
     sendControl(QStringLiteral("en high"));
     appendLogLine(tr("[gui] en high"), true);
     m_batteryWireSuppressed = false;
-    requestBatteryState();
+    resendBatterySettings();
 }
 
 void MainWindow::onScreenshotClicked() {
@@ -1604,7 +1607,7 @@ void MainWindow::onControlConnected(bool connected) {
         }
         m_pollTimer->start();
         m_batteryWireSuppressed = false;
-        requestBatteryState();
+        resendBatterySettings();
         requestLedState();
         requestAudioState();
         if (m_attachedMode && m_sdDock) {
@@ -1721,7 +1724,7 @@ void MainWindow::onBatteryLoadRequested(int ma) {
     if (!m_controlConnected) {
         return;
     }
-    sendControl(QStringLiteral("part battery input set:load-ma=") + QString::number(ma));
+    sendControl(Macros::batteryLoadCommand(ma));
     requestBatteryState();
     if (m_wires) {
         m_wires->pulse(QStringLiteral("battery"));
@@ -1732,8 +1735,18 @@ void MainWindow::onBatteryResistanceRequested(int mohm) {
     if (!m_controlConnected) {
         return;
     }
-    sendControl(QStringLiteral("part battery input set:resistance-mohm=") +
-                QString::number(mohm));
+    sendControl(Macros::batteryResistanceCommand(mohm));
+    requestBatteryState();
+    if (m_wires) {
+        m_wires->pulse(QStringLiteral("battery"));
+    }
+}
+
+void MainWindow::onBatteryPowerRequested(bool usbPower) {
+    if (!m_controlConnected) {
+        return;
+    }
+    sendControl(Macros::batteryPowerCommand(usbPower));
     requestBatteryState();
     if (m_wires) {
         m_wires->pulse(QStringLiteral("battery"));
@@ -1766,6 +1779,17 @@ void MainWindow::requestBatteryState() {
     if (m_controlConnected) {
         sendControl(QStringLiteral("part battery state"));
     }
+}
+
+void MainWindow::resendBatterySettings() {
+    if (!m_controlConnected || !m_batteryDock) {
+        return;
+    }
+    sendControl(Macros::batterySetCommand(m_batteryDock->restMv()));
+    sendControl(Macros::batteryResistanceCommand(m_batteryDock->resistanceMOhm()));
+    sendControl(Macros::batteryPowerCommand(m_batteryDock->usbPowered()));
+    sendControl(Macros::batteryLoadCommand(m_batteryDock->loadMa()));
+    requestBatteryState();
 }
 
 void MainWindow::requestLedState() {
@@ -2017,6 +2041,7 @@ void MainWindow::onMacroResetReady() {
     sendControl(QStringLiteral("reset"));
     appendLogLine(tr("[gui] macro: reset, waiting for STAGE: ready"), true);
     clearBatteryWire(true);
+    resendBatterySettings();
     if (m_wires) {
         m_wires->pulse(QStringLiteral("display"));
     }

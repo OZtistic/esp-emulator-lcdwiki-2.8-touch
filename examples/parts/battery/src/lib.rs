@@ -4,9 +4,10 @@
 //! The LCDWIKI 2.8inch IPS ESP32-S3 display (ES3C28P) senses its battery on
 //! GPIO9 (ADC1 channel 8) through two 200K resistors: the pad carries half the
 //! battery voltage. The part claims its ADC pad and holds the loaded terminal
-//! voltage there. A load current drops the terminal voltage below the
-//! open-circuit voltage by load current times the cell internal resistance.
-//! The firmware reads the pad with the stock `adc_oneshot` driver and
+//! voltage there. On battery power, a load current drops the terminal voltage
+//! below the open-circuit voltage by load current times the cell internal
+//! resistance. On USB power, USB carries the load and the cell has no load
+//! drop. The firmware reads the pad with the stock `adc_oneshot` driver and
 //! multiplies by two. README.md lists what it leaves out.
 
 use esp_part::prelude::*;
@@ -37,6 +38,8 @@ struct Battery {
     load_ma: u32,
     /// The cell internal resistance, in milliohms.
     resistance_mohm: u32,
+    /// True when USB supplies the system load, so the cell carries no load.
+    usb_power: bool,
     /// The pad voltage last sent to the emulator.
     reported: Option<u32>,
 }
@@ -48,15 +51,21 @@ impl Default for Battery {
             ocv_mv: DEFAULT_MV,
             load_ma: 0,
             resistance_mohm: DEFAULT_RESISTANCE_MOHM,
+            usb_power: false,
             reported: None,
         }
     }
 }
 
 impl Battery {
+    /// The load current the cell carries: none while USB powers the system.
+    fn battery_load_ma(&self) -> u32 {
+        if self.usb_power { 0 } else { self.load_ma }
+    }
+
     /// The voltage lost in the cell, in millivolts (mA times mOhm / 1000).
     fn drop_mv(&self) -> u32 {
-        ((self.load_ma as u64 * self.resistance_mohm as u64) / 1000) as u32
+        ((self.battery_load_ma() as u64 * self.resistance_mohm as u64) / 1000) as u32
     }
 
     /// The terminal voltage under load, in millivolts.
@@ -79,6 +88,7 @@ impl Device for Battery {
         self.ocv_mv = DEFAULT_MV;
         self.load_ma = 0;
         self.resistance_mohm = DEFAULT_RESISTANCE_MOHM;
+        self.usb_power = false;
     }
 
     /// The ADC pad the divider output is on.
@@ -98,9 +108,10 @@ impl Device for Battery {
     }
 
     /// `set:voltage=<volts>` sets the open-circuit cell voltage, from 3.0 to
-    /// 4.2 V. `set:load-ma=<mA>` sets the load current, 0 to 400 mA.
+    /// 4.2 V. `set:load-ma=<mA>` sets the system load current, 0 to 400 mA.
     /// `set:resistance-mohm=<mOhm>` sets the internal resistance, 0 to
-    /// 500 mOhm.
+    /// 500 mOhm. `set:usb-power=<0|1>` selects Battery (0, default) or USB
+    /// power (1). USB power supplies the load, so the cell drop is zero.
     fn on_input(&mut self, name: &str) {
         if let Some(("voltage", value)) = set_value(name) {
             self.ocv_mv = (value * 1000.0).round().clamp(MIN_MV as f64, MAX_MV as f64) as u32;
@@ -108,6 +119,8 @@ impl Device for Battery {
             self.load_ma = value.round().clamp(0.0, MAX_LOAD_MA as f64) as u32;
         } else if let Some(("resistance-mohm", value)) = set_value(name) {
             self.resistance_mohm = value.round().clamp(0.0, MAX_RESISTANCE_MOHM as f64) as u32;
+        } else if let Some(("usb-power", value)) = set_value(name) {
+            self.usb_power = value != 0.0;
         }
     }
 
@@ -117,8 +130,10 @@ impl Device for Battery {
                 .set("battery_mv", self.battery_mv())
                 .set("adc_mv", self.adc_mv())
                 .set("ocv_mv", self.ocv_mv)
-                .set("load_ma", self.load_ma)
-                .set("drop_mv", self.drop_mv()),
+                .set("load_ma", self.battery_load_ma())
+                .set("drop_mv", self.drop_mv())
+                .set("usb_power", self.usb_power)
+                .set("resistance_mohm", self.resistance_mohm),
         )
     }
 }
@@ -156,6 +171,7 @@ mod tests {
         assert_eq!(s.get("load_ma"), Some("0"));
         assert_eq!(s.get("drop_mv"), Some("0"));
         assert_eq!(s.get("ocv_mv"), Some("3700"));
+        assert_eq!(s.get("resistance_mohm"), Some("150"));
     }
 
     #[test]
@@ -199,12 +215,43 @@ mod tests {
     }
 
     #[test]
+    fn usb_power_supplies_the_load_without_a_cell_drop() {
+        let mut b = battery();
+        held(&mut b);
+        b.on_input("set:load-ma=355");
+        b.on_input("set:resistance-mohm=150");
+        assert_eq!(b.state().unwrap().get("battery_mv"), Some("3647"));
+        assert_eq!(held(&mut b), Some((9, 1824)));
+
+        // USB power carries the system load, so the cell stays at rest.
+        b.on_input("set:usb-power=1");
+        let s = b.state().unwrap();
+        assert_eq!(s.get("usb_power"), Some("true"));
+        assert_eq!(s.get("load_ma"), Some("0"));
+        assert_eq!(s.get("drop_mv"), Some("0"));
+        assert_eq!(s.get("battery_mv"), Some("3700"));
+        assert_eq!(s.get("adc_mv"), Some("1850"));
+        assert_eq!(held(&mut b), Some((9, 1850)));
+
+        // The load setting stays. Battery power makes the cell carry it again.
+        b.on_input("set:usb-power=0");
+        let s = b.state().unwrap();
+        assert_eq!(s.get("usb_power"), Some("false"));
+        assert_eq!(s.get("load_ma"), Some("355"));
+        assert_eq!(s.get("drop_mv"), Some("53"));
+        assert_eq!(s.get("battery_mv"), Some("3647"));
+        assert_eq!(s.get("adc_mv"), Some("1824"));
+        assert_eq!(held(&mut b), Some((9, 1824)));
+    }
+
+    #[test]
     fn load_and_resistance_are_clamped() {
         let mut b = battery();
         b.on_input("set:load-ma=9999");
         b.on_input("set:resistance-mohm=9999");
         let s = b.state().unwrap();
         assert_eq!(s.get("load_ma"), Some("400"));
+        assert_eq!(s.get("resistance_mohm"), Some("500"));
         assert_eq!(s.get("battery_mv"), Some("3500"), "400 mA * 500 mOhm = 200 mV");
         b.on_input("set:load-ma=-5");
         b.on_input("set:resistance-mohm=-1");
@@ -220,8 +267,11 @@ mod tests {
         b.on_input("charge");
         b.on_input("set:voltage=abc");
         b.on_input("set:current=1");
+        b.on_input("set:usb-power=abc");
         assert_eq!(held(&mut b), None);
-        assert_eq!(b.state().unwrap().get("battery_mv"), Some("3700"));
+        let s = b.state().unwrap();
+        assert_eq!(s.get("battery_mv"), Some("3700"));
+        assert_eq!(s.get("usb_power"), Some("false"));
     }
 
     #[test]

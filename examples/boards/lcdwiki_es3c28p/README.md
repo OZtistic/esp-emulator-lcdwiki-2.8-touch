@@ -113,10 +113,11 @@ One command a line to the control channel, one answer a line:
 | `part touch state` | `ok in_reset=false touched=false`; while touched: `ok in_reset=false touched=true x=120 y=160` |
 | `part touch input tap:120,160` | `ok`: a finger down and up at x=120, y=160 |
 | `part touch input down:120,160`, `move:120,160`, `up` | `ok`: a finger held, moved, lifted |
-| `part battery state` | `ok battery_mv=3700 adc_mv=1850 ocv_mv=3700 load_ma=0 drop_mv=0` at the default 3.7 V |
-| `part battery input set:voltage=3.6` | `ok`: sets the open-circuit cell voltage to 3.6 V; state becomes `battery_mv=3600 adc_mv=1800 ocv_mv=3600 load_ma=0 drop_mv=0` |
-| `part battery input set:load-ma=355` | `ok`: sets the load current (0 to 400 mA); the terminal voltage drops by load × internal resistance (with the default 150 mΩ: `drop_mv=53 battery_mv=3647 adc_mv=1824`) |
+| `part battery state` | `ok battery_mv=3700 adc_mv=1850 ocv_mv=3700 load_ma=0 drop_mv=0 usb_power=false resistance_mohm=150` at the default 3.7 V on battery power |
+| `part battery input set:voltage=3.6` | `ok`: sets the open-circuit cell voltage to 3.6 V; state becomes `battery_mv=3600 adc_mv=1800 ocv_mv=3600 load_ma=0 drop_mv=0 usb_power=false resistance_mohm=150` |
+| `part battery input set:load-ma=355` | `ok`: sets the system load current (0 to 400 mA); on battery power the terminal voltage drops by load × internal resistance (with the default 150 mΩ: `drop_mv=53 battery_mv=3647 adc_mv=1824`) |
 | `part battery input set:resistance-mohm=150` | `ok`: sets the cell internal resistance (0 to 500 mΩ, default 150) |
+| `part battery input set:usb-power=<0\|1>` | `ok`: `1` selects USB power, which supplies the system load, so `load_ma=0 drop_mv=0 usb_power=true` and the terminal voltage equals the open-circuit voltage; `0` selects battery power, so the cell carries the stored load again (`usb_power=false`) |
 | `part codec state` | `ok amplifier=true level-dbfs=-99 mic-enabled=true mic-muted=true muted=false play-hz=16000 record-hz=16000 tone-hz=0 volume-db=0` after the melody; field order can change |
 | `part codec input set:tone-hz=440` | `ok`: sets the microphone test tone; it stays silent while `mic-muted=true` |
 | `part codec input set:mic-muted=0` | `ok`: unmutes the microphone (clears ES8311 register 0x0A bit 6); `=1` mutes it again |

@@ -21,6 +21,20 @@ inline QString batterySetCommand(int mv) {
            QString::number(mv / 1000.0, 'f', 2);
 }
 
+inline QString batteryResistanceCommand(int mohm) {
+    return QStringLiteral("part battery input set:resistance-mohm=") +
+           QString::number(mohm);
+}
+
+inline QString batteryPowerCommand(bool usbPower) {
+    return usbPower ? QStringLiteral("part battery input set:usb-power=1")
+                    : QStringLiteral("part battery input set:usb-power=0");
+}
+
+inline QString batteryLoadCommand(int ma) {
+    return QStringLiteral("part battery input set:load-ma=") + QString::number(ma);
+}
+
 inline bool isReadyLine(const QString& line) {
     return line.startsWith(QStringLiteral("STAGE:")) &&
            line.mid(6).trimmed() == QStringLiteral("ready");
