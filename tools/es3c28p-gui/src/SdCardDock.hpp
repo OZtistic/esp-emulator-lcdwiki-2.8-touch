@@ -15,6 +15,7 @@ public:
 
     void reset();
     void setCardImage(const QString& path);
+    void setCardImageBytes(qint64 bytes);
     void setControlConnected(bool connected);
     void applyLine(const QString& line);
     void setCardInserted(bool inserted, const QString& note);

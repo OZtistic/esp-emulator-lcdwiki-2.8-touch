@@ -95,6 +95,13 @@ void SdCardDock::setCardImage(const QString& path) {
     refresh();
 }
 
+void SdCardDock::setCardImageBytes(qint64 bytes) {
+    m_imageName = QStringLiteral("card.img");
+    m_imageFound = bytes > 0;
+    m_imageBytes = m_imageFound ? bytes : 0;
+    refresh();
+}
+
 void SdCardDock::setControlConnected(bool connected) {
     m_controlConnected = connected;
     if (connected) {
@@ -120,6 +127,8 @@ void SdCardDock::setCardInserted(bool inserted, const QString& note) {
 
 void SdCardDock::setMissingImage() {
     setSdCardNoCard(&m_state, tr("card.img is missing from the run folder."));
+    m_imageFound = false;
+    m_imageBytes = 0;
     m_cardInserted = false;
     m_active = true;
     refresh();

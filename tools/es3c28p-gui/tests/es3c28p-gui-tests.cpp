@@ -954,11 +954,24 @@ void testRunFolderCheck() {
                        "printf '%s\\n' 'card.img'"));
     CHECK(runFolderCheckScript(QStringLiteral("/tmp/run's"), files)
               .startsWith(QStringLiteral("[ -f '/tmp/run'\\''s/board.json' ] || ")));
+    CHECK(runFolderCardSizeScript(QStringLiteral("/home/agent/esp-emu-run/es3c28p")) ==
+          QStringLiteral("stat -c 'CARD_SIZE %s' "
+                         "'/home/agent/esp-emu-run/es3c28p/card.img' 2>/dev/null || true"));
+    CHECK(runFolderCardSizeScript(QStringLiteral("/tmp/run's")) ==
+          QStringLiteral("stat -c 'CARD_SIZE %s' "
+                         "'/tmp/run'\\''s/card.img' 2>/dev/null || true"));
+    CHECK(parseRunFolderCardBytes(
+              QStringLiteral("board.json\nCARD_SIZE 4194304\n")) == 4194304);
+    CHECK(parseRunFolderCardBytes(QStringLiteral("CARD_SIZE 0\n")) == 0);
+    CHECK(parseRunFolderCardBytes(QStringLiteral("CARD_SIZE nope\n")) == 0);
+    CHECK(parseRunFolderCardBytes(QString()) == 0);
 
     QStringList missing = parseMissingRunFiles(QStringLiteral("board.json\r\n\ncard.img\n"));
     CHECK(missing.size() == 2);
     CHECK(missing.value(0) == QStringLiteral("board.json"));
     CHECK(missing.value(1) == QStringLiteral("card.img"));
+    CHECK(parseMissingRunFiles(QStringLiteral("board.json\nCARD_SIZE 4194304\ncard.img\n")) ==
+          missing);
     CHECK(parseMissingRunFiles(QString()).isEmpty());
 
     QByteArray utf16;

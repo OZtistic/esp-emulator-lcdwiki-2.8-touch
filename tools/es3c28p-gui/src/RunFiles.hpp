@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QDir>
+#include <QtGlobal>
 #include <QFileInfo>
 #include <QList>
 #include <QString>
@@ -88,11 +89,34 @@ inline QString runFolderCheckScript(const QString& runFolder, const QList<SetupF
     return checks.join(QStringLiteral("; "));
 }
 
+// Shell command that prints the run folder card image size, if it exists.
+inline QString runFolderCardSizeScript(const QString& runFolder) {
+    const QString path = shellQuote(runFolder + QStringLiteral("/card.img"));
+    return QStringLiteral("stat -c 'CARD_SIZE %s' %1 2>/dev/null || true").arg(path);
+}
+
+inline qint64 parseRunFolderCardBytes(const QString& output) {
+    const QString prefix = QStringLiteral("CARD_SIZE ");
+    for (const QString& line : output.split(QLatin1Char('\n'))) {
+        const QString text = line.trimmed();
+        if (!text.startsWith(prefix)) {
+            continue;
+        }
+        bool ok = false;
+        const qint64 bytes = text.mid(prefix.size()).trimmed().toLongLong(&ok);
+        if (ok && bytes > 0) {
+            return bytes;
+        }
+    }
+    return 0;
+}
+
 inline QStringList parseMissingRunFiles(const QString& output) {
     QStringList missing;
+    const QString marker = QStringLiteral("CARD_SIZE ");
     for (const QString& line : output.split(QLatin1Char('\n'))) {
         const QString name = line.trimmed();
-        if (!name.isEmpty()) {
+        if (!name.isEmpty() && !name.startsWith(marker)) {
             missing.append(name);
         }
     }

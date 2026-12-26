@@ -152,6 +152,7 @@ MainWindow::~MainWindow() {
         QFile::remove(m_audioWavPath);
     }
     cancelRunFolderCheck();
+    ++m_attachCardSizeRequest;
     if (m_control) {
         QMetaObject::invokeMethod(
             m_control, [client = m_control] { client->disconnectFromHost(); },
@@ -853,6 +854,7 @@ void MainWindow::updateTouchSummary() {
 }
 
 void MainWindow::clearRunState() {
+    ++m_attachCardSizeRequest;
     if (m_canvas) {
         m_canvas->resetFrame();
     }
@@ -946,6 +948,21 @@ void MainWindow::updateSdCardInfo() {
                    .filePath(QStringLiteral("examples/boards/lcdwiki_es3c28p/card.img"));
     }
     m_sdDock->setCardImage(path);
+}
+
+void MainWindow::readRunFolderCardSizeForAttach() {
+    if (!m_process || !m_sdDock) {
+        return;
+    }
+    const int request = ++m_attachCardSizeRequest;
+    m_process->probeRunFolderCardSize(
+        m_settings.wslDistro, m_settings.runFolder, this,
+        [this, request](qint64 bytes) {
+            if (request != m_attachCardSizeRequest || !m_attachedMode || !m_sdDock) {
+                return;
+            }
+            m_sdDock->setCardImageBytes(bytes);
+        });
 }
 
 bool MainWindow::validateSelectedFirmware() {
@@ -1099,6 +1116,7 @@ void MainWindow::onStartClicked() {
     files += activeFirmwareRunFiles(hasElf);
     QString script = FirmwareLibrary::stageScript(runFolder, *selected);
     script += QLatin1Char('\n') + runFolderCheckScript(runFolder, files);
+    script += QLatin1Char('\n') + runFolderCardSizeScript(runFolder);
     QProcess* probe = new QProcess(this);
     m_startCheckProcess = probe;
     connect(probe, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
@@ -1131,8 +1149,11 @@ void MainWindow::onStartClicked() {
                     showRunFolderCheckError(details);
                     return;
                 }
-                const QStringList missing =
-                    parseMissingRunFiles(decodeWslOutput(output));
+                const QString outputText = decodeWslOutput(output);
+                if (m_sdDock) {
+                    m_sdDock->setCardImageBytes(parseRunFolderCardBytes(outputText));
+                }
+                const QStringList missing = parseMissingRunFiles(outputText);
                 if (!missing.isEmpty()) {
                     showRunFilesMessage(
                         tr("The run folder is missing these files:\n%1\n\n"
@@ -1257,6 +1278,7 @@ void MainWindow::attachToHost(const QString& host, quint16 uartPort, quint16 con
     }
     disconnectClients();
     clearRunState();
+    readRunFolderCardSizeForAttach();
     connectClients(m_settings.host, m_settings.uartPort, m_settings.controlPort);
     setState(SessionState::Starting);
     m_startTimer->start(15000);

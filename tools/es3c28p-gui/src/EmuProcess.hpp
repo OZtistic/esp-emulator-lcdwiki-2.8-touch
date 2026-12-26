@@ -6,6 +6,8 @@
 #include <QString>
 #include <QTimer>
 
+#include <functional>
+
 // Starts and stops esp-emu in WSL. The Linux process is named
 // es3c28p-gui-<app pid> so Stop only kills the instance this app started.
 class EmuProcess : public QObject {
@@ -24,6 +26,11 @@ public:
     virtual bool isStopping() const;
     virtual bool isActive() const;
     virtual bool needsRunFolderCheck() const;
+    // Reads the card.img size in a WSL run folder. The callback gets 0 if the
+    // size cannot be read. Test fakes can override this method.
+    virtual void probeRunFolderCardSize(const QString& distro, const QString& runFolder,
+                                        QObject* receiver,
+                                        const std::function<void(qint64)>& callback);
 
 signals:
     void runningChanged(bool running);

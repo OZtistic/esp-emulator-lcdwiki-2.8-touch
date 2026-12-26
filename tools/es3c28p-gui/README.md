@@ -349,8 +349,10 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   firmware`. Start, Attach, Stop, or an emulator exit clears the radio details
   to `-`. A control disconnect keeps the radio details. Attach cannot read the
   Start line, so the radio details stay at `-`.
-- **Storage (SD) card**: shows the card image file from Setup, its size when
-  the file exists, and whether the card is inserted in slot 1. **Eject card**
+- **Storage (SD) card**: shows the card image file from Setup and whether the
+  card is inserted in slot 1. Start and Attach read the size of `card.img` in
+  the run folder, so the card shows the real size used by the emulator even
+  when the Setup card image is not set. **Eject card**
   and **Insert card** send `sd eject` and `sd insert card.img,slot=1` on the
   control channel. These commands work with any loaded firmware and do not
   need firmware output; the board file puts `card.img` in slot 1 at emulator

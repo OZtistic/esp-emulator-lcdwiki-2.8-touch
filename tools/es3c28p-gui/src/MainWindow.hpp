@@ -116,6 +116,7 @@ private:
     void requestAudioState();
     void updateFirmwareLabel();
     void updateSdCardInfo();
+    void readRunFolderCardSizeForAttach();
     void tryStartPendingSwap();
     bool validateSelectedFirmware();
     bool showFirmwareMessage(const QString& message, bool offerClearElf = false);
@@ -196,6 +197,7 @@ private:
     bool m_awaitingReplyAfterStall = false;
     bool m_paintLogged = false;
     bool m_waitingForReady = false;
+    int m_attachCardSizeRequest = 0;
     QElapsedTimer m_touchTimer;
     QString m_touchPoint;
     double m_touchLatencyMs = -1.0;

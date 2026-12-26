@@ -1,9 +1,11 @@
 #include "EmuProcess.hpp"
 
 #include "EmuProcessCommand.hpp"
+#include "RunFiles.hpp"
 
 #include <QCoreApplication>
 #include <QProcess>
+#include <QSharedPointer>
 #include <QStringList>
 #include <QTimer>
 
@@ -64,6 +66,51 @@ bool EmuProcess::isActive() const {
 
 bool EmuProcess::needsRunFolderCheck() const {
     return true;
+}
+
+void EmuProcess::probeRunFolderCardSize(const QString& distro, const QString& runFolder,
+                                        QObject* receiver,
+                                        const std::function<void(qint64)>& callback) {
+    const QString cleanDistro = distro.trimmed();
+    const QString cleanFolder = runFolder.trimmed();
+    if (cleanDistro.isEmpty() || cleanFolder.isEmpty()) {
+        return;
+    }
+    QProcess* probe = new QProcess(receiver ? receiver : this);
+    QSharedPointer<bool> done = QSharedPointer<bool>::create(false);
+    const auto finish = [probe, callback, done](qint64 bytes) {
+        if (*done) {
+            return;
+        }
+        *done = true;
+        probe->deleteLater();
+        if (callback) {
+            callback(bytes);
+        }
+    };
+    connect(probe, &QProcess::finished, probe,
+            [probe, finish](int exitCode, QProcess::ExitStatus status) {
+                const QString output = decodeWslOutput(probe->readAllStandardOutput());
+                finish(status == QProcess::NormalExit && exitCode == 0
+                           ? parseRunFolderCardBytes(output)
+                           : 0);
+            });
+    connect(probe, &QProcess::errorOccurred, probe,
+            [finish](QProcess::ProcessError error) {
+                if (error == QProcess::FailedToStart) {
+                    finish(0);
+                }
+            });
+    // Match the Start run-folder check timeout.
+    QTimer::singleShot(30000, probe, [probe, finish] {
+        if (probe->state() != QProcess::NotRunning) {
+            probe->kill();
+        }
+        finish(0);
+    });
+    probe->start(QStringLiteral("wsl.exe"),
+                 EmuProcessCommand::wslArguments(cleanDistro,
+                                                 runFolderCardSizeScript(cleanFolder)));
 }
 
 void EmuProcess::start(const QString& distro, const QString& runFolder, quint16 uartPort,

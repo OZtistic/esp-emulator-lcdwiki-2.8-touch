@@ -52,6 +52,7 @@
 #include "FirmwareLibrary.hpp"
 #include "FrameStore.hpp"
 #include "MainWindow.hpp"
+#include "SdCardDock.hpp"
 #include "SdCardState.hpp"
 #include "WireOverlay.hpp"
 
@@ -104,6 +105,12 @@ public:
     QString lastAudioWavPath;
     QString lastBleHciBackend;
     bool lastHasElf = false;
+    int cardProbeCount = 0;
+    QString lastCardProbeDistro;
+    QString lastCardProbeFolder;
+    qint64 cardProbeBytes = 6LL * 1024 * 1024;
+    bool holdCardProbes = false;
+    QList<std::function<void(qint64)>> pendingCardProbes;
 
     void start(const QString& distro, const QString& runFolder, quint16 uartPort,
                quint16 controlPort, const QString& audioWavPath,
@@ -149,6 +156,23 @@ public:
     bool isStopping() const override { return m_stopping; }
     bool isActive() const override { return m_running || m_stopping; }
     bool needsRunFolderCheck() const override { return false; }
+    void probeRunFolderCardSize(const QString& distro, const QString& runFolder,
+                                QObject* receiver,
+                                const std::function<void(qint64)>& callback) override {
+        ++cardProbeCount;
+        lastCardProbeDistro = distro;
+        lastCardProbeFolder = runFolder;
+        const qint64 bytes = cardProbeBytes;
+        if (holdCardProbes) {
+            pendingCardProbes.append(callback);
+            return;
+        }
+        QTimer::singleShot(0, receiver ? receiver : this, [callback, bytes] {
+            if (callback) {
+                callback(bytes);
+            }
+        });
+    }
 
 private:
     bool m_running = false;
@@ -468,7 +492,7 @@ int main(int argc, char** argv) {
     QWidget* radioCard = window.findChild<QWidget*>(QStringLiteral("RadioDock"));
     QWidget* audioCard = window.findChild<QWidget*>(QStringLiteral("AudioDock"));
     QWidget* batteryCard = window.findChild<QWidget*>(QStringLiteral("BatteryDock"));
-    QWidget* sdCard = window.findChild<QWidget*>(QStringLiteral("SdCardDock"));
+    SdCardDock* sdCard = window.findChild<SdCardDock*>(QStringLiteral("SdCardDock"));
     QWidget* ledCard = window.findChild<QWidget*>(QStringLiteral("LedDock"));
     QWidget* displayCard = window.findChild<QWidget*>(QStringLiteral("DisplayCard"));
     QWidget* touchCard = window.findChild<QWidget*>(QStringLiteral("TouchCard"));
@@ -827,6 +851,18 @@ int main(int argc, char** argv) {
             CHECK(sdEjectButton->isEnabled() && !sdInsertButton->isEnabled());
             CHECK(QMetaObject::invokeMethod(
                 &window, "onUartConnected", Qt::DirectConnection, Q_ARG(bool, true)));
+
+            sdCard->setCardImageBytes(4LL * 1024 * 1024);
+            CHECK(cardSummary(sdCard) == QStringLiteral("Inserted · card.img · 4.0 MiB"));
+            CHECK(widgetHasText(sdCard, QStringLiteral("Card image: card.img (4.0 MiB)")));
+
+            // A missing size clears the old size instead of showing it again.
+            sdCard->setCardImageBytes(0);
+            CHECK(cardSummary(sdCard) == QStringLiteral("Inserted · card.img"));
+            CHECK(widgetHasText(sdCard, QStringLiteral("Card image: card.img (size unknown)")));
+            sdCard->setCardImageBytes(4LL * 1024 * 1024);
+            sdCard->setMissingImage();
+            CHECK(widgetHasText(sdCard, QStringLiteral("Card image: card.img (size unknown)")));
         }
     }
 
@@ -2338,9 +2374,54 @@ int main(int argc, char** argv) {
     CHECK(startAction->isEnabled());
     CHECK(window.selectFirmware(QStringLiteral("custom-smoke-demo")));
 
-    // Attach: connect to a second fake server pair without starting a process.
+    // A late Attach size result after Stop must not change the card.
+    fakeProcess->holdCardProbes = true;
+    fakeProcess->cardProbeBytes = 9LL * 1024 * 1024;
+    window.attachToHost(QStringLiteral("127.0.0.1"), attachUart.port(), attachControl.port());
+    CHECK(fakeProcess->cardProbeCount == 1);
+    CHECK(fakeProcess->pendingCardProbes.size() == 1);
+    CHECK(waitUntil([&] {
+        return connectionLabel->text() == QStringLiteral("Connected (attached)") &&
+               attachControl.connections >= 1 && attachUart.connections >= 1;
+    }));
+    stopAction->trigger();
+    CHECK(waitUntil([&] {
+        return connectionLabel->text() == QStringLiteral("Stopped") &&
+               cardSummary(sdCard) == QStringLiteral("Press Start") &&
+               attachControl.disconnects >= 1 && attachUart.disconnects >= 1;
+    }));
+    if (!fakeProcess->pendingCardProbes.isEmpty()) {
+        const std::function<void(qint64)> late = fakeProcess->pendingCardProbes.takeFirst();
+        if (late) {
+            late(9LL * 1024 * 1024);
+        }
+    }
+    CHECK(cardSummary(sdCard) == QStringLiteral("Press Start"));
+    CHECK(widgetHasText(sdCard, QStringLiteral("Card image: card.img (size unknown)")));
+    // A late result from an older Attach must not change a newer Attach.
+    fakeProcess->holdCardProbes = true;
+    fakeProcess->cardProbeBytes = 8LL * 1024 * 1024;
+    window.attachToHost(QStringLiteral("127.0.0.1"), attachUart.port(), attachControl.port());
+    CHECK(fakeProcess->cardProbeCount == 2);
+    CHECK(fakeProcess->pendingCardProbes.size() == 1);
+    const std::function<void(qint64)> olderLate =
+        fakeProcess->pendingCardProbes.takeFirst();
+    CHECK(olderLate != nullptr);
+    CHECK(waitUntil([&] {
+        return connectionLabel->text() == QStringLiteral("Connected (attached)") &&
+               attachControl.connections >= 1 && attachUart.connections >= 1;
+    }));
+    fakeProcess->holdCardProbes = false;
+    fakeProcess->cardProbeBytes = 6LL * 1024 * 1024;
+
+    // Attach reads the run-folder card.img size, even when Setup has no card
+    // image and the card size is unknown before Attach.
+    CHECK(widgetHasText(sdCard, QStringLiteral("Card image: card.img (size unknown)")));
     window.attachToHost(QStringLiteral("127.0.0.1"), attachUart.port(), attachControl.port());
     CHECK(fakeProcess->startCount == 5);
+    CHECK(fakeProcess->cardProbeCount == 3);
+    CHECK(fakeProcess->lastCardProbeDistro == QStringLiteral("SmokeDistro"));
+    CHECK(fakeProcess->lastCardProbeFolder == QStringLiteral("/smoke/run"));
     CHECK(waitUntil([&] {
         return attachControl.connections >= 1 && attachUart.connections >= 1 &&
                attachControl.hasCommand(QStringLiteral("part display input redraw")) &&
@@ -2353,8 +2434,15 @@ int main(int argc, char** argv) {
                attachControl.hasCommand(QStringLiteral("part led state")) &&
                attachControl.hasCommand(QStringLiteral("part codec state")) &&
                stageLabel->text() == QStringLiteral("Stage: ready") &&
-               connectionLabel->text() == QStringLiteral("Connected (attached)");
+               connectionLabel->text() == QStringLiteral("Connected (attached)") &&
+               cardSummary(sdCard) == QStringLiteral("Inserted · card.img · 6.0 MiB") &&
+               widgetHasText(sdCard, QStringLiteral("Card image: card.img (6.0 MiB)"));
     }));
+    if (olderLate) {
+        olderLate(8LL * 1024 * 1024);
+    }
+    CHECK(cardSummary(sdCard) == QStringLiteral("Inserted · card.img · 6.0 MiB"));
+    CHECK(widgetHasText(sdCard, QStringLiteral("Card image: card.img (6.0 MiB)")));
     CHECK(waitUntil([&] { return wires->isActive(QStringLiteral("battery")); }));
     CHECK(powerBox && powerBox->currentIndex() == 0);
     CHECK(modelBox && modelBox->currentIndex() == 0);
