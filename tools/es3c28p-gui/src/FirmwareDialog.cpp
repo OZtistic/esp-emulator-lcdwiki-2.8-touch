@@ -148,14 +148,16 @@ QString FirmwareDialog::addFirmwareFromPaths(const QString& binPath, const QStri
         setMessage(tr("Could not add the firmware. Check the file and try again."));
         return QString();
     }
+    m_library.setSelectedId(id);
     m_library.save();
     const FirmwareEntry* entry = m_library.find(id);
     refresh(id);
     if (entry) {
         if (entry->elfPath.isEmpty()) {
-            setMessage(tr("Loaded %1. No ELF file was found.").arg(entry->name));
+            setMessage(tr("Loaded %1. Active for the next Start. No ELF file was found.")
+                           .arg(entry->name));
         } else {
-            setMessage(tr("Loaded %1. ELF paired.").arg(entry->name));
+            setMessage(tr("Loaded %1. Active for the next Start. ELF paired.").arg(entry->name));
         }
     }
     return id;

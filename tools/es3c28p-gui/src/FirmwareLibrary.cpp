@@ -100,7 +100,7 @@ void FirmwareLibrary::load(const QString& repoRoot) {
 
     m_selectedId = store.value(QLatin1String(kSettingsSelected)).toString().trimmed();
     if (!find(m_selectedId)) {
-        m_selectedId = demoId();
+        m_selectedId.clear();
     }
 }
 
@@ -223,7 +223,7 @@ bool FirmwareLibrary::removeEntry(const QString& id) {
         const bool wasSelected = m_selectedId == id;
         m_entries.removeAt(i);
         if (wasSelected) {
-            m_selectedId = find(demoId()) ? demoId() : m_entries.value(0).id;
+            m_selectedId.clear();
         }
         return true;
     }

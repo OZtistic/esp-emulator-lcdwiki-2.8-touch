@@ -54,7 +54,7 @@ BatteryDock::BatteryDock(QWidget* parent)
     loadCustomProfiles();
     QVBoxLayout* layout = bodyLayout();
 
-    m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
+    m_emptyLabel = new QLabel(tr("Press Start to run the firmware."), this);
     m_emptyLabel->setWordWrap(true);
     m_emptyLabel->setProperty("muted", true);
     layout->addWidget(m_emptyLabel);

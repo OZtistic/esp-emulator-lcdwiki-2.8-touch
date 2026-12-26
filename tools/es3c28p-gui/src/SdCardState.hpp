@@ -52,7 +52,17 @@ inline bool isPrintableSdFileName(const QString& name) {
     return true;
 }
 
-// Apply one firmware UART line from the demo's storage.cpp output.
+// The board file puts the card in SDMMC slot 1. These control commands
+// change the card without help from the loaded firmware.
+inline QString sdEjectCommand() {
+    return QStringLiteral("sd eject");
+}
+
+inline QString sdInsertCommand() {
+    return QStringLiteral("sd insert card.img,slot=1");
+}
+
+// Apply one optional SD status line from firmware UART output.
 inline bool applySdCardLine(const QString& line, SdCardState* state) {
     if (!state) {
         return false;

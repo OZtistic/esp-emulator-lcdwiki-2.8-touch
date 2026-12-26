@@ -115,6 +115,7 @@ private:
     void requestLedState();
     void requestAudioState();
     void updateFirmwareLabel();
+    void updateSdCardInfo();
     void tryStartPendingSwap();
     bool validateSelectedFirmware();
     bool showFirmwareMessage(const QString& message, bool offerClearElf = false);

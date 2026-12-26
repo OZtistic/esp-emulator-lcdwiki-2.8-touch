@@ -15,7 +15,7 @@ AudioDock::AudioDock(QWidget* parent)
     setObjectName(QStringLiteral("AudioDock"));
     QVBoxLayout* layout = bodyLayout();
 
-    m_emptyLabel = new QLabel(tr("Press Start to run the demo."), this);
+    m_emptyLabel = new QLabel(tr("Press Start to run the firmware."), this);
     m_emptyLabel->setWordWrap(true);
     m_emptyLabel->setProperty("muted", true);
     layout->addWidget(m_emptyLabel);
@@ -46,7 +46,7 @@ AudioDock::AudioDock(QWidget* parent)
     addLabel(m_micLabel);
     addLabel(m_toneLabel);
     m_levelLabel->setToolTip(tr("Output level in dBFS (decibels below full scale)."));
-    m_micLabel->setToolTip(tr("Microphone state. The demo starts with the microphone muted."));
+    m_micLabel->setToolTip(tr("Microphone state. The loaded firmware controls the microphone mute setting."));
 
     m_liveLabel = new QLabel(m_details);
     m_liveLabel->setWordWrap(true);

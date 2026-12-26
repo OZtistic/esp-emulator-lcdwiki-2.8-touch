@@ -69,11 +69,12 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
   parts, default and selected `card.img`, missing states), the Start run folder
   check script and output parsing, and the active firmware run files
   (`firmware.bin` and optional `firmware.elf`);
-- firmware library (built-in Demo and CoreMark, custom entries, duplicate name
-  suffixes, the 16-entry limit, ELF auto pairing in the `.bin` folder and its
-  `build/` folder, `Ready`, `No ELF`, and `Missing` status, settings save and
-  load, and the WSL staging script with temp copies, non-empty checks, atomic
-  rename, and removal of an old `firmware.elf`);
+- firmware library (built-in Demo and CoreMark, custom entries, no active
+  selection until one is chosen, duplicate name suffixes, the 16-entry limit,
+  ELF auto pairing in the `.bin` folder and its `build/` folder, `Ready`,
+  `No ELF`, and `Missing` status, settings save and load, and the WSL staging
+  script with temp copies, non-empty checks, atomic rename, and removal of an
+  old `firmware.elf`);
 - ping-priority flow over loopback with a fake control server: `part display
   input redraw` and the first render on connect, first ping after the first
   render reply, ping at an empty queue, deferred next render while the ping
@@ -87,14 +88,13 @@ tools/es3c28p-gui/build/Release/es3c28p-gui.exe
 control and UART servers and a fake emulator process. It triggers Start, Stop,
 and Attach, then checks the status text, action states, server connections,
 control commands, and settings. It also covers the Firmware dialog and the
-Demo -> CoreMark -> Demo swap flow, including the top bar firmware label,
-staged names, the optional ELF, and the attached and stopped swap limits. It
-also checks the fixed dark layout (no dock
-  widgets, all cards visible, wire overlay with seven wires, top bar buttons and
-  menus, card titles and subtitles, card collapse and expand with the chevron,
-  card positions, console buttons, zoom and
-rotate buttons), geometry save and restore, save timing when closing during a
-stop, and invalid geometry fallback. It exits with a non-zero code on failure.
+custom firmware swap flow, including the top bar firmware label, staged names,
+the optional ELF, and the attached and stopped swap limits. It also checks the
+fixed dark layout (no dock widgets, all cards visible, wire overlay with seven
+wires, top bar buttons and menus, card titles and subtitles, card collapse and
+expand with the chevron, card positions, console buttons, zoom and rotate
+buttons), geometry save and restore, save timing when closing during a stop,
+and invalid geometry fallback. It exits with a non-zero code on failure.
 
 `build.ps1` runs both test programs and prints the number of checks. To run
 them by hand: `build/Release/es3c28p-gui-tests.exe` and
@@ -165,12 +165,12 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   **Cancel** discards them.
 - **Firmware: <name>**: the top bar button opens the **Firmware** dialog. The
   built-in entries **ES3C28P Demo** and **CoreMark** use the firmware files
-  under `firmware/`.   **Load .bin...** adds a custom entry (up to 16) and uses the `.bin` base
+  under `firmware/`. There is no active firmware at first run; choose one from
+  the list or load a `.bin`. **Load .bin...** adds a custom entry (up to 16),
+  makes it the active firmware for the next Start, and uses the `.bin` base
   name; duplicate names get ` (2)`, ` (3)`, and so on. Long names are shortened
   with `...` in the top bar button, but the duplicate suffix stays visible.
-  Adding a file does not
-  change the active firmware; the new entry is selected in the list so you can
-  use it or swap to it. The ELF pair is optional and is found automatically in
+  The ELF pair is optional and is found automatically in
   the `.bin` folder as `<base>.elf`, then in `<base folder>/build/<base>.elf`.
   For a custom entry, **Choose ELF...** sets or replaces the ELF, **Clear ELF**
   runs it without an ELF, and **Remove** deletes the entry. The details box
@@ -200,8 +200,9 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   stays active from emulator start while the battery part is attached until Stop,
   disconnect, Reset chip, Restart + ready, or EN low. After a reset or EN low
   it stays dim until the next Start, Attach, or EN high. It also pulses on touch down,
-  move, and up, on `SD:` UART lines, and on Reset chip or Restart + ready.   The LED
-  wire stays dim because the demo only reports LED output. The radio wire
+  move, and up, on `SD:` UART lines, SD card insert or eject, and on Reset
+  chip or Restart + ready. The LED
+  wire stays dim until the loaded firmware sets the LED. The radio wire
   pulses on SoftAP and BLE emulator lines (the web page has no radio card).
   While only held wires animate, the overlay runs at 20 fps (50 ms) and
   repaints only the area of the moving wires. Short pulses use 60 fps (16 ms).
@@ -247,7 +248,7 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   menu. The card shows `Ready.` when the control link connects.
 - Every top bar button, pill, menu item, and card control has a tooltip that
   says what it does. Before Start, each card shows a short note
-  (`Press Start to run the demo.`) and its summary line shows `Press Start`
+  (`Press Start to run the firmware.`) and its summary line shows `Press Start`
   instead of blank values.
 - **Mouse on the canvas**: left press sends
   `part touch input down:X,Y`, drag sends `move:X,Y`, and release sends
@@ -348,18 +349,25 @@ Start `tools/es3c28p-gui/build/Release/es3c28p-gui.exe`.
   firmware`. Start, Attach, Stop, or an emulator exit clears the radio details
   to `-`. A control disconnect keeps the radio details. Attach cannot read the
   Start line, so the radio details stay at `-`.
-- **Storage (SD) card**: shows `Mounted: yes` or `Mounted: no`, the card size in
-  MiB, and the root file names. It reads the firmware UART lines `SD:
+- **Storage (SD) card**: shows the card image file from Setup, its size when
+  the file exists, and whether the card is inserted in slot 1. **Eject card**
+  and **Insert card** send `sd eject` and `sd insert card.img,slot=1` on the
+  control channel. These commands work with any loaded firmware and do not
+  need firmware output; the board file puts `card.img` in slot 1 at emulator
+  start. After Insert card, press Reset chip if the firmware does not mount
+  the card again.
+  Firmware that prints SD lines can add a mount report: `SD:
   mounted <n> MiB`, `SD: file <name>`, `SD: no card (...)`, and `SD: could
-  not list ...`. It also shows `Mounted: no` with a plain note when the image
-  is invalid (`Card image is invalid or unreadable.`) or when `card.img` is
-  missing from the run folder (`card.img is missing from the run folder.`).
+  not list ...`. The card also shows `Mounted: no` with a plain note when the
+  image is invalid (`Card image is invalid or unreadable.`) or when `card.img`
+  is missing from the run folder (`card.img is missing from the run folder.`).
   It skips root file names with non-printable characters and shows
   `Card root looks corrupt: non-printable file names skipped.`
-  Start and Attach reset it to `-`. Stop or a UART disconnect resets it too.
-  On Attach to an emulator that already booted, the card stays at `-` and
-  shows `Press Reset chip to read the SD card.` until a Reset prints the SD lines
-  again.
+  Start, Attach, Stop, and a control disconnect reset the card state. A UART
+  disconnect alone does not reset it.
+  On Attach to an emulator that already booted, the card shows the direct
+  image and slot state, and notes `Attached to a running emulator. Press Reset
+  chip to read the card.` until a Reset prints SD lines again.
 - **Console (UART log)**: shows lines from UART0, with the last line shown
   next to the `Console` title. Dim gray `[gui]` lines are app messages
   (connection state, reset, EN, first frame, first ping, touch latency).

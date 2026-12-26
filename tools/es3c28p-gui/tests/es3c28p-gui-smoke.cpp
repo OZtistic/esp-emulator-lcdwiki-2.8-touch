@@ -52,6 +52,7 @@
 #include "FirmwareLibrary.hpp"
 #include "FrameStore.hpp"
 #include "MainWindow.hpp"
+#include "SdCardState.hpp"
 #include "WireOverlay.hpp"
 
 namespace {
@@ -238,6 +239,10 @@ private:
                 "ok playing=false level-dbfs=-99 volume-db=0 muted=false "
                 "amplifier=true play-hz=16000 record-hz=16000 mic-enabled=true "
                 "mic-muted=true tone-hz=0");
+        }
+        if (command.startsWith(QStringLiteral("sd eject")) ||
+            command.startsWith(QStringLiteral("sd insert"))) {
+            return QByteArrayLiteral("ok");
         }
         return QByteArrayLiteral("err unknown command");
     }
@@ -721,7 +726,7 @@ int main(int argc, char** argv) {
     CHECK(widgetHasText(displayCard, QStringLiteral("ILI9341 · SPI")));
     CHECK(widgetHasText(touchCard, QStringLiteral("Touch")));
     CHECK(widgetHasText(touchCard, QStringLiteral("FT6336G · I2C")));
-    const QString emptyText = QStringLiteral("Press Start to run the demo.");
+    const QString emptyText = QStringLiteral("Press Start to run the firmware.");
     CHECK(widgetHasText(audioCard, emptyText));
     CHECK(widgetHasText(batteryCard, emptyText));
     CHECK(widgetHasText(sdCard, emptyText));
@@ -780,9 +785,50 @@ int main(int argc, char** argv) {
                cardSummary(radioCard) == QStringLiteral("SoftAP myssid · BLE ELF passed") &&
                cardSummary(displayCard) == QStringLiteral("240×320 · no frame") &&
                cardSummary(touchCard) == QStringLiteral("- · - ms") &&
-               cardSummary(sdCard) == QStringLiteral("Press Start");
+               cardSummary(sdCard) == QStringLiteral("Inserted · card.img");
     }));
     CHECK(wires->isActive(QStringLiteral("battery")));
+
+    // Storage card controls use the control channel, so they work for any
+    // loaded firmware without SD lines on the UART.
+    {
+        QPushButton* sdEjectButton =
+            window.findChild<QPushButton*>(QStringLiteral("SdEjectButton"));
+        QPushButton* sdInsertButton =
+            window.findChild<QPushButton*>(QStringLiteral("SdInsertButton"));
+        CHECK(sdEjectButton != nullptr && sdInsertButton != nullptr);
+        if (sdEjectButton && sdInsertButton) {
+            CHECK(sdEjectButton->isEnabled() && !sdInsertButton->isEnabled());
+            sdEjectButton->click();
+            CHECK(waitUntil([&] {
+                return startControl.hasCommand(sdEjectCommand()) &&
+                       cardSummary(sdCard) == QStringLiteral("Ejected · card.img") &&
+                       sdInsertButton->isEnabled() && !sdEjectButton->isEnabled();
+            }));
+            sdInsertButton->click();
+            CHECK(waitUntil([&] {
+                return startControl.hasCommand(sdInsertCommand()) &&
+                       cardSummary(sdCard) == QStringLiteral("Inserted · card.img") &&
+                       sdEjectButton->isEnabled() && !sdInsertButton->isEnabled();
+            }));
+            CHECK(widgetHasText(sdCard, QStringLiteral("Card image: card.img (size unknown)")));
+            CHECK(widgetHasText(sdCard, QStringLiteral("Card: inserted in slot 1")));
+
+            CHECK(QMetaObject::invokeMethod(
+                &window, "onControlCommandReply", Qt::DirectConnection,
+                Q_ARG(QString, sdEjectCommand()), Q_ARG(QString, QStringLiteral("err: test"))));
+            CHECK(cardSummary(sdCard) == QStringLiteral("Inserted · card.img"));
+            CHECK(sdEjectButton->isEnabled() && !sdInsertButton->isEnabled());
+
+            CHECK(QMetaObject::invokeMethod(
+                &window, "onUartConnected", Qt::DirectConnection, Q_ARG(bool, false)));
+            CHECK(cardSummary(sdCard) == QStringLiteral("Inserted · card.img"));
+            CHECK(widgetHasText(sdCard, QStringLiteral("Card: inserted in slot 1")));
+            CHECK(sdEjectButton->isEnabled() && !sdInsertButton->isEnabled());
+            CHECK(QMetaObject::invokeMethod(
+                &window, "onUartConnected", Qt::DirectConnection, Q_ARG(bool, true)));
+        }
+    }
 
     // Always-on-top and macros stay usable in the fixed layout.
     CHECK(macroResetAction->isEnabled());
@@ -1212,11 +1258,11 @@ int main(int argc, char** argv) {
         }));
     }
     CHECK(waitUntil([&] {
-        return widgetHasText(batteryCard, QStringLiteral("Battery: 3700 mV")) &&
-               widgetHasText(batteryCard, QStringLiteral("ADC: 1850 mV")) &&
+        return widgetHasText(batteryCard, QStringLiteral("Battery: 3600 mV")) &&
+               widgetHasText(batteryCard, QStringLiteral("ADC: 1800 mV")) &&
                widgetHasText(batteryCard, QStringLiteral("Drop: 0 mV")) &&
-               widgetHasText(batteryCard, QStringLiteral("Rest: 3.70 V (3700 mV)")) &&
-               batterySlider && batterySlider->value() == 3700;
+               widgetHasText(batteryCard, QStringLiteral("Rest: 3.60 V (3600 mV)")) &&
+               batterySlider && batterySlider->value() == 3600;
     }));
     if (modelBox) {
         modelBox->setCurrentIndex(1);
@@ -2218,10 +2264,11 @@ int main(int argc, char** argv) {
                 CHECK(FirmwareLibrary::status(*added) == FirmwareStatus::Ready);
             }
             CHECK(dialog.currentEntryId() == addedId);
-            CHECK(dialogLibrary.selectedId() == QStringLiteral("custom-smoke-demo"));
+            CHECK(dialogLibrary.selectedId() == addedId);
             removeButton->click();
             CHECK(dialogLibrary.find(addedId) == nullptr);
-            CHECK(dialogLibrary.selectedId() == QStringLiteral("custom-smoke-demo"));
+            CHECK(dialogLibrary.selectedId().isEmpty());
+            CHECK(dialogLibrary.selectedEntry() == nullptr);
 
             dialog.selectEntry(QStringLiteral("custom-smoke-coremark"));
             swapButton->click();
@@ -2421,8 +2468,8 @@ int main(int argc, char** argv) {
     CHECK(cardSummary(ledCard) == QStringLiteral("Press Start"));
     CHECK(cardSummary(audioCard) == QStringLiteral("Press Start"));
     CHECK(!wires->isActive(QStringLiteral("battery")));
-    CHECK(widgetHasText(ledCard, QStringLiteral("Press Start to run the demo.")));
-    CHECK(widgetHasText(audioCard, QStringLiteral("Press Start to run the demo.")));
+    CHECK(widgetHasText(ledCard, QStringLiteral("Press Start to run the firmware.")));
+    CHECK(widgetHasText(audioCard, QStringLiteral("Press Start to run the firmware.")));
     CHECK(frameLabel->text() == QStringLiteral("Frame: -"));
     CHECK(QMetaObject::invokeMethod(
         &window, "onFrameTiming", Qt::DirectConnection,

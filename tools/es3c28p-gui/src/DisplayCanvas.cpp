@@ -170,7 +170,7 @@ void DisplayCanvas::paintEvent(QPaintEvent* event) {
             if (!m_store.hasFrame()) {
                 painter.setPen(QColor(130, 130, 135));
                 painter.drawText(panel.toRect(), Qt::AlignCenter,
-                                 tr("Press Start to run the demo"));
+                                 tr("Press Start to run the firmware"));
             }
         }
     }

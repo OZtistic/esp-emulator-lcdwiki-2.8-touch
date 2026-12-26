@@ -549,6 +549,8 @@ void testSdCardStateParsing() {
     CHECK(!isMissingSdImageError(QStringLiteral(
         "[INFO cosim::parts] co-simulation: device sd: SD card ./card.img")));
     CHECK(!isMissingSdImageError(QStringLiteral("Error: --cosim-board: board.json: bad json")));
+    CHECK(sdEjectCommand() == QStringLiteral("sd eject"));
+    CHECK(sdInsertCommand() == QStringLiteral("sd insert card.img,slot=1"));
 
     CHECK(applySdCardLine(QStringLiteral("SD: no card (ESP_FAIL)"), &state));
     CHECK(state.mount == SdCardState::Mount::NoCard);
@@ -769,7 +771,8 @@ void testFirmwareLibrary() {
     CHECK(library.entries().value(0).builtin);
     CHECK(library.entries().value(1).id == FirmwareLibrary::coremarkId());
     CHECK(library.entries().value(1).name == QStringLiteral("CoreMark"));
-    CHECK(library.selectedId() == FirmwareLibrary::demoId());
+    CHECK(library.selectedId().isEmpty());
+    CHECK(library.selectedEntry() == nullptr);
     CHECK(FirmwareLibrary::statusText(library.entries().value(0)) == QStringLiteral("Ready"));
     CHECK(FirmwareLibrary::statusText(library.entries().value(1)) == QStringLiteral("Ready"));
     CHECK(library.setSelectedId(FirmwareLibrary::coremarkId()));
@@ -904,7 +907,8 @@ void testFirmwareLibrary() {
     CHECK(reloaded.find(customId) &&
           reloaded.find(customId)->binPath == QDir::cleanPath(pairBin));
     CHECK(reloaded.removeEntry(customId));
-    CHECK(reloaded.selectedId() == FirmwareLibrary::demoId());
+    CHECK(reloaded.selectedId().isEmpty());
+    CHECK(reloaded.selectedEntry() == nullptr);
     CHECK(!reloaded.find(customId));
     CHECK(reloaded.addCustomEntry(files.filePath(QStringLiteral("missing.bin"))).isEmpty());
 }

@@ -467,7 +467,7 @@ void MainWindow::setupUi() {
             button->setFocusPolicy(Qt::NoFocus);
             card->bodyLayout()->addWidget(button);
         }
-        note = new QLabel(tr("Press Start to run the demo."), card);
+        note = new QLabel(tr("Press Start to run the firmware."), card);
         note->setProperty("muted", true);
         note->setWordWrap(true);
         card->bodyLayout()->addWidget(note);
@@ -483,6 +483,7 @@ void MainWindow::setupUi() {
         m_macroTapAction, QStringLiteral("TapCenterButton"), m_touchNote);
 
     m_sdDock = new SdCardDock(rightColumn);
+    updateSdCardInfo();
     rightLayout->addWidget(m_sdDock);
     rightLayout->addStretch(1);
     rightScroll->setWidget(rightColumn);
@@ -628,6 +629,16 @@ void MainWindow::setupUi() {
             &MainWindow::onBatteryResistanceRequested);
     connect(m_batteryDock, &BatteryDock::powerRequested, this,
             &MainWindow::onBatteryPowerRequested);
+    connect(m_sdDock, &SdCardDock::ejectRequested, this, [this] {
+        if (m_controlConnected) {
+            sendControl(sdEjectCommand());
+        }
+    });
+    connect(m_sdDock, &SdCardDock::insertRequested, this, [this] {
+        if (m_controlConnected) {
+            sendControl(sdInsertCommand());
+        }
+    });
     connect(m_canvas, &DisplayCanvas::touchDown, this, &MainWindow::onTouchDown);
     connect(m_canvas, &DisplayCanvas::touchMove, this, &MainWindow::onTouchMove);
     connect(m_canvas, &DisplayCanvas::touchUp, this, &MainWindow::onTouchUp);
@@ -852,10 +863,10 @@ void MainWindow::clearRunState() {
         m_lastLineLabel->clear();
     }
     if (m_displayNote) {
-        m_displayNote->setText(tr("Press Start to run the demo."));
+        m_displayNote->setText(tr("Press Start to run the firmware."));
     }
     if (m_touchNote) {
-        m_touchNote->setText(tr("Press Start to run the demo."));
+        m_touchNote->setText(tr("Press Start to run the firmware."));
     }
     resetRunLabels();
     m_pollTimer->stop();
@@ -923,6 +934,18 @@ void MainWindow::updateFirmwareLabel() {
         m_firmwareAction->setToolTip(
             tr("Selected firmware: %1. Open to load, select, or swap firmware.").arg(fullName));
     }
+}
+
+void MainWindow::updateSdCardInfo() {
+    if (!m_sdDock) {
+        return;
+    }
+    QString path = m_settings.cardImage.trimmed();
+    if (path.isEmpty()) {
+        path = QDir(findRepoRoot())
+                   .filePath(QStringLiteral("examples/boards/lcdwiki_es3c28p/card.img"));
+    }
+    m_sdDock->setCardImage(path);
 }
 
 bool MainWindow::validateSelectedFirmware() {
@@ -1650,6 +1673,7 @@ void MainWindow::onSetupClicked() {
         m_settings.bleAdapter = QStringLiteral("hci0");
     }
     m_settings.save();
+    updateSdCardInfo();
 }
 
 void MainWindow::showRunFolderCheckError(const QString& details) {
@@ -1757,6 +1781,9 @@ void MainWindow::onControlConnected(bool connected) {
         m_pingLabel->setText(tr("Ping: ..."));
         m_batteryDock->setConnected(true);
         m_audioDock->setConnected(true);
+        if (m_sdDock) {
+            m_sdDock->setControlConnected(true);
+        }
         if (m_touchNote) {
             m_touchNote->setText(tr("Ready. Click or drag the panel to tap."));
         }
@@ -1793,6 +1820,9 @@ void MainWindow::onControlConnected(bool connected) {
     clearBatteryWire(false);
     if (m_ledDock) {
         m_ledDock->reset();
+    }
+    if (m_sdDock) {
+        m_sdDock->reset();
     }
     m_audioDock->setConnected(false);
     m_pingLabel->setText(tr("Ping: -"));
@@ -1835,6 +1865,22 @@ void MainWindow::onControlReply() {
 
 void MainWindow::onControlCommandReply(const QString& command, const QString& reply) {
     if (!m_controlConnected) {
+        return;
+    }
+    if (command == sdEjectCommand() || command == sdInsertCommand()) {
+        if (!reply.trimmed().startsWith(QStringLiteral("ok"))) {
+            return;
+        }
+        const bool ejected = command == sdEjectCommand();
+        if (m_sdDock) {
+            m_sdDock->setCardInserted(
+                !ejected, ejected ? tr("Card ejected. Insert it and press Reset chip to mount it.")
+                                  : tr("Card inserted. Press Reset chip if the firmware does not mount it."));
+        }
+        if (m_wires) {
+            m_wires->pulse(QStringLiteral("sd"));
+        }
+        appendLogLine(ejected ? tr("[gui] sd card ejected") : tr("[gui] sd card inserted"), true);
         return;
     }
     if (command == QStringLiteral("part battery state")) {
@@ -2045,9 +2091,6 @@ void MainWindow::onUartConnected(bool connected) {
     if (connected) {
         appendLogLine(tr("[gui] UART connected"), true);
     } else {
-        if (m_sdDock) {
-            m_sdDock->reset();
-        }
         appendLogLine(tr("[gui] UART disconnected"), true);
     }
     updateConnectionLabel();
